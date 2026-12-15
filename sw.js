@@ -1,4 +1,4 @@
-const CACHE = 'snaptopc-r78-v1';
+const CACHE = 'snaptopc-r78-v2';
 const ROOT = new URL('./', self.location.href);
 const SHELL = new URL('index.html', ROOT).href;
 const CORE = [SHELL, new URL('manifest.webmanifest', ROOT).href, new URL('icon.svg', ROOT).href];
@@ -14,7 +14,18 @@ self.addEventListener('fetch',event=>{
  const req=event.request; if(req.method!=='GET')return;
  const url=new URL(req.url);
  if(req.mode==='navigate' && url.origin===ROOT.origin && (url.pathname===ROOT.pathname||url.pathname===new URL(SHELL).pathname)){
-  event.respondWith(caches.open(CACHE).then(cache=>cache.match(SHELL)).then(response=>response||fetch(req)));return;
+  event.respondWith((async()=>{
+   const cache=await caches.open(CACHE);
+   const controller=new AbortController();
+   const timer=setTimeout(()=>controller.abort(),4000);
+   try {
+    const response=await fetch(req,{cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw new Error('Navigation unavailable');
+    await cache.put(SHELL,response.clone());
+    return response;
+   } catch(error) {const cached=await cache.match(SHELL);if(cached)return cached;throw error;}
+   finally {clearTimeout(timer);}
+  })());return;
  }
  if(CORE.includes(url.href)||LIBS.includes(url.href))event.respondWith(caches.open(CACHE).then(cache=>cache.match(url.href)).then(response=>response||fetch(req)));
 });
