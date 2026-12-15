@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R5 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -53,7 +53,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R5</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -372,16 +372,13 @@
             </label>
           </div>
 
-          <!-- 내 기기에도 저장 체크박스 (기본값 체크됨) -->
+          <!-- 휴대폰 수동 저장 -->
           <div class="flex items-center justify-between bg-slate-900/70 px-3.5 py-2.5 rounded-xl border border-slate-800">
             <div>
               <p data-i18n="saveLocalLabel" class="text-xs font-medium text-slate-200">내 기기에도 저장</p>
-              <p data-i18n="saveLocalDesc" class="text-[11px] text-slate-400">휴대폰에서 직접 촬영/선택한 파일만 다운로드합니다. PC 원격 촬영은 자동 전송만 합니다.</p>
+              <p data-i18n="saveLocalDesc" class="text-[11px] text-slate-400">촬영 및 전송 중에는 다운로드하지 않습니다. 필요할 때 최근 파일 저장을 누르세요.</p>
             </div>
-            <label class="relative inline-flex items-center cursor-pointer">
-              <input type="checkbox" id="phone-save-local" class="sr-only peer" checked />
-              <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
-            </label>
+            <button id="phone-save-local" type="button" disabled class="px-3 py-2 rounded-lg bg-cyan-700 text-white text-xs disabled:opacity-40" data-i18n="saveLatest">최근 파일 저장</button>
           </div>
         </div>
       </div>
@@ -691,7 +688,8 @@
         return String(name || "device").replace(/[^a-zA-Z0-9가-힣_-]/g, "_");
       }
 
-      function triggerDownload(blob, filename) {
+      function triggerDownload(blob, filename, manualPhone = false) {
+        if (manualPhone !== true && views.pc.classList.contains("hidden")) return;
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -1956,6 +1954,8 @@
           clearInterval(recTimerInterval);
           recBadge.classList.add("hidden");
           btn.disabled = true;
+          btn.className = "w-full min-w-0 py-3.5 px-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5 whitespace-nowrap";
+          btn.innerHTML = `<span data-i18n="startRecBtn">${tr("startRecBtn")}</span>`;
           let ok = false;
           try {
           const finalMime = recorder.mimeType || "video/webm";
@@ -2098,6 +2098,11 @@
         e.target.value = "";
       });
 
+      let latestPhoneFile = null;
+      document.getElementById("phone-save-local").addEventListener("click", (event) => {
+        if (!event.isTrusted || !latestPhoneFile || views.phone.classList.contains("hidden")) return;
+        triggerDownload(latestPhoneFile.blob, latestPhoneFile.filename, true);
+      });
       async function enqueueOrSendVideo(blob, originalName, remote = false) {
         const deviceName = document.getElementById("phone-device-name").value.trim() || "Phone";
         const createdAt = Date.now();
@@ -2121,10 +2126,8 @@
         await addItemToQueue(item);
         await renderPhoneQueue();
 
-        // Remote capture must never invoke a phone browser download dialog.
-        if (!remote && document.getElementById("phone-save-local").checked) {
-          try { triggerDownload(blob, localFilename); } catch (err) { console.warn("Local download failed", err); }
-        }
+        latestPhoneFile = { blob, filename: localFilename };
+        document.getElementById("phone-save-local").disabled = false;
 
         if (isPhoneConnected && phoneConn && phoneConn.open) {
           flushQueue();
@@ -2397,8 +2400,9 @@
           startRecBtn: "촬영 시작",
           takePhotoBtn: "사진 찍기",
           galleryBtn: "갤러리 선택",
+          saveLatest: "최근 파일 저장",
           saveLocalLabel: "내 기기에도 저장",
-          saveLocalDesc: "휴대폰에서 직접 촬영/선택한 파일만 다운로드합니다. PC 원격 촬영은 자동 전송만 합니다.",
+          saveLocalDesc: "촬영 및 전송 중에는 다운로드하지 않습니다. 필요할 때 최근 파일 저장을 누르세요.",
           queueTitle: "전송 대기열 (오프라인 임시 저장)",
           queueDesc: "미연결 시 이곳에 저장되며, 연결되면 자동 전송됩니다.",
           sendNowBtn: "지금 전송",
@@ -2521,8 +2525,9 @@
           startRecBtn: "Record",
           takePhotoBtn: "Take Photo",
           galleryBtn: "Gallery",
+          saveLatest: "Save latest file",
           saveLocalLabel: "Save to my device",
-          saveLocalDesc: "Download a copy only for local capture or selection. PC remote capture only transfers automatically.",
+          saveLocalDesc: "No automatic phone downloads. Tap Save latest file when needed.",
           queueTitle: "Transfer Queue (Offline Cache)",
           queueDesc: "Items are stored here when offline and sent automatically once connected.",
           sendNowBtn: "Send Now",
