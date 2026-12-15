@@ -6,15 +6,14 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.7 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.8 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <!-- QRCode.js (PC 연결 코드 QR 생성) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <!-- Google Fonts: Inter -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="./manifest.webmanifest" />
   <style>
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -53,7 +52,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.7</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.8</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -494,26 +493,11 @@
       // =========================================================
       // 1. PWA Manifest 및 Service Worker 동적 등록
       // =========================================================
-      const manifestData = {
-        name: "SnapToPC - P2P 다중 영상 수집기",
-        short_name: "SnapToPC",
-        start_url: ".",
-        display: "standalone",
-        background_color: "#0f172a",
-        theme_color: "#0f172a",
-        icons: [
-          {
-            src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="40" fill="#4f46e5"/><path d="M56 68h52a12 12 0 0112 12v32a12 12 0 01-12 12H56a12 12 0 01-12-12V80a12 12 0 0112-12zm64 20l28-14v44l-28-14V88z" fill="#fff"/></svg>'),
-            sizes: "192x192",
-            type: "image/svg+xml"
-          }
-        ]
-      };
-      const manifestBlob = new Blob([JSON.stringify(manifestData)], { type: "application/json" });
-      const manifestLink = document.createElement("link");
-      manifestLink.rel = "manifest";
-      manifestLink.href = URL.createObjectURL(manifestBlob);
-      document.head.appendChild(manifestLink);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+          console.info('SnapToPC offline cache ready');
+        }).catch(err => console.warn('SnapToPC offline cache not ready', err));
+      }
 
       // =========================================================
       // 2. 유틸리티 & 토스트 알림 & 외부망(TURN) 설정
@@ -1934,6 +1918,10 @@
           try { phonePeer.destroy(); } catch (e) {}
         }
 
+        if (navigator.onLine === false) {
+          setPhoneStatus("disconnected");
+          return;
+        }
         let peer;
         try { peer = new Peer({
           debug: 1,
@@ -2026,7 +2014,7 @@
 
       function schedulePhoneReconnect(code) {
         clearTimeout(phoneReconnectTimer);
-        if (views.phone.classList.contains("hidden") || !code) return;
+        if (views.phone.classList.contains("hidden") || !code || navigator.onLine === false) return;
         phoneReconnectTimer = setTimeout(() => {
           if (!isPhoneConnected && !views.phone.classList.contains("hidden")) {
             connectPhoneToPc(code, true);
