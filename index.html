@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.5 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.6 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -53,7 +53,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.5</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.6</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -250,6 +250,9 @@
             </div>
             <div id="r7-preview" class="relative aspect-video bg-slate-950 rounded-xl overflow-hidden border border-slate-700 mb-2">
               <video id="r7-video" autoplay playsinline muted class="absolute inset-0 w-full h-full object-contain"></video>
+              <div id="overlay-pc" hidden aria-hidden="true" style="position:absolute;inset:0;z-index:20;pointer-events:none;align-items:center;justify-content:center;">
+                <span style="display:flex;align-items:center;justify-content:center;width:clamp(76px,24%,144px);aspect-ratio:1;border-radius:50%;background:rgba(0,0,0,.58);border:2px solid rgba(255,255,255,.9);color:white;font-size:clamp(48px,12vw,100px);font-weight:800;line-height:1;text-shadow:0 2px 5px #000;"></span>
+              </div>
               <div id="r7-status" class="absolute inset-0 flex items-center justify-center text-xs text-slate-400 text-center p-4">프리뷰 대기</div>
               <div class="absolute top-2 left-2 flex gap-1 text-[10px]"><span id="r7-live" class="hidden bg-cyan-400 text-slate-950 font-bold rounded-full px-2">LIVE</span><span id="r7-lens" class="bg-slate-950/80 rounded px-2 text-cyan-200"></span></div>
               <span id="r7-rec" class="absolute top-2 right-2 text-xs bg-red-600 rounded px-2 hidden"></span>
@@ -341,6 +344,9 @@
       <div class="glass-card rounded-2xl overflow-hidden">
         <div class="relative bg-black aspect-video flex items-center justify-center overflow-hidden">
           <video id="phone-preview" autoplay playsinline muted class="w-full h-full object-cover"></video>
+              <div id="overlay-phone" hidden aria-hidden="true" style="position:absolute;inset:0;z-index:20;pointer-events:none;align-items:center;justify-content:center;">
+                <span style="display:flex;align-items:center;justify-content:center;width:clamp(76px,24%,144px);aspect-ratio:1;border-radius:50%;background:rgba(0,0,0,.58);border:2px solid rgba(255,255,255,.9);color:white;font-size:clamp(48px,12vw,100px);font-weight:800;line-height:1;text-shadow:0 2px 5px #000;"></span>
+              </div>
 
           <!-- 녹화 타이머 뱃지 -->
           <div id="phone-rec-badge" class="hidden absolute top-3 left-3 flex items-center gap-1.5 bg-red-600/90 text-white text-xs font-bold px-2.5 py-1 rounded-full">
@@ -2186,9 +2192,17 @@
 
       let remoteBusy = false;
       let photoTimer = null;
+      function showCountdownOverlay(side, n) {
+        const overlay = document.getElementById('overlay-'+side);
+        const visible = Number.isInteger(n) && n >= 1 && n <= 5;
+        overlay.hidden = !visible;
+        overlay.style.display = visible ? 'flex' : 'none';
+        overlay.firstElementChild.textContent = visible ? String(n) : '';
+      }
       function timerUI() {
         const n = photoTimer ? Math.max(0,Math.ceil((photoTimer.end-Date.now())/1000)) : 0;
         document.getElementById('count-phone').textContent = photoTimer ? String(n) : '';
+        showCountdownOverlay('phone', n);
         document.getElementById('timer-phone').disabled = !!photoTimer;
         document.getElementById('cancel-phone').classList.toggle('hidden',!photoTimer);
         if(photoTimer?.conn) reply(photoTimer.conn,{type:'photoTimerState',requestId:photoTimer.id,seconds:n});
@@ -2198,10 +2212,10 @@
         if(photoTimer || cameraBusy || finalizing || isRecording || !mediaStream?.getVideoTracks().some(t=>t.readyState==='live')) return Promise.resolve(false);
         return new Promise(resolve=>{
           const t={conn,id,end:Date.now()+5000}; photoTimer=t;
-          t.finish=(ok)=>{if(photoTimer!==t)return;clearInterval(t.interval);photoTimer=null;timerUI();resolve(ok);};
+          t.finish=(ok)=>{if(photoTimer!==t)return;clearInterval(t.interval);if(t.conn)reply(t.conn,{type:'photoTimerState',requestId:t.id,seconds:0});photoTimer=null;timerUI();resolve(ok);};
           t.interval=setInterval(()=>{
             if(views.phone.classList.contains('hidden') || (conn && (conn!==phoneConn || !conn.open)) || cameraBusy || finalizing || isRecording || !mediaStream?.getVideoTracks().some(v=>v.readyState==='live')) {t.finish(false);return;}
-            if(Date.now()>=t.end){clearInterval(t.interval);photoTimer=null;timerUI();capturePhonePhoto(!!conn).then(resolve,()=>resolve(false));} else timerUI();
+            if(Date.now()>=t.end){clearInterval(t.interval);if(t.conn)reply(t.conn,{type:'photoTimerState',requestId:t.id,seconds:0});photoTimer=null;timerUI();capturePhonePhoto(!!conn).then(resolve,()=>resolve(false));} else timerUI();
           },100); timerUI();
         });
       }
@@ -2209,7 +2223,7 @@
       document.getElementById('cancel-phone').addEventListener('click',cancelPhotoTimer);
       document.getElementById('timer-pc').addEventListener('click',()=>sendRemoteCommandToPhone('timedPhoto'));
       document.getElementById('cancel-pc').addEventListener('click',()=>{for(const sender of connectedSenders.values())if(sender.timerId && sender.pending===sender.timerId)reply(sender.conn,{type:'remoteCommand',action:'cancelTimer',requestId:sender.timerId});});
-      function pcTimerUI(){const active=[...connectedSenders.values()].filter(s=>s.pending && s.pending===s.timerId);document.getElementById('count-pc').textContent=active.length?String(Math.max(...active.map(s=>s.timerSeconds??5))):'';document.getElementById('cancel-pc').classList.toggle('hidden',!active.length);document.getElementById('timer-pc').disabled=!!active.length || ![...connectedSenders.values()].some(s=>s.conn.open&&s.clientId&&!s.pending&&!s.isRecording);}
+      function pcTimerUI(){const active=[...connectedSenders.values()].filter(s=>s.pending && s.pending===s.timerId);document.getElementById('count-pc').textContent=active.length?String(Math.max(...active.map(s=>s.timerSeconds??5))):'';const selected=document.getElementById('pc-remote-target').value;const visible=active.filter(s=>selected==='ALL'||s.conn.peer===selected);showCountdownOverlay('pc',visible.length?Math.max(...visible.map(s=>s.timerSeconds??5)):0);document.getElementById('cancel-pc').classList.toggle('hidden',!active.length);document.getElementById('timer-pc').disabled=!!active.length || ![...connectedSenders.values()].some(s=>s.conn.open&&s.clientId&&!s.pending&&!s.isRecording);}
       setInterval(pcTimerUI,250);
       async function handlePhoneRemoteCommand(conn, action, requestId) {
         let ok = false;
