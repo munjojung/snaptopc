@@ -1,4 +1,4 @@
-const CACHE = 'snaptopc-r78-v3';
+const CACHE = 'snaptopc-r78-v4';
 const ROOT = new URL('./', self.location.href);
 const SHELL = new URL('index.html', ROOT).href;
 const CORE = [SHELL, new URL('manifest.webmanifest', ROOT).href, new URL('icon.svg', ROOT).href];

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.8.2 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.8.3 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -52,7 +52,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.8.2</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.8.3</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -257,6 +257,7 @@
               <span id="r7-rec" class="absolute top-2 right-2 text-xs bg-red-600 rounded px-2 hidden"></span>
               <div id="r7-name" class="absolute bottom-2 inset-x-2 bg-slate-950/70 rounded px-2 text-[10px] text-white truncate"></div>
             </div>
+            <div id="r83-paths" class="text-[10px] text-slate-300 bg-slate-950/70 rounded-lg px-2 py-2 mb-2 space-y-1" aria-live="off"></div>
             <select id="r7-target" class="hidden w-full bg-slate-950 text-xs rounded p-2 mb-2"></select>
             <div class="grid grid-cols-2 gap-2 mb-2"><button id="r7-switch" class="bg-slate-800 rounded p-2 text-xs disabled:opacity-40">카메라 전환</button><button id="r7-toggle" class="bg-slate-800 rounded p-2 text-xs">프리뷰 OFF</button></div>
             <div class="grid grid-cols-2 gap-2">
@@ -2812,6 +2813,40 @@
       const r7text = (ko,en) => currentLang === 'ko' ? ko : en;
       function r7Lens(s) { return s?.lens === 'user' ? r7text('전면','Front') : s?.lens === 'environment' ? r7text('후면','Rear') : '—'; }
       function r7Log(message) { const el=r7el('r7-log'), row=document.createElement('div'); row.textContent=new Date().toLocaleTimeString()+' · '+message; el.append(row); while(el.children.length>60) el.firstChild.remove(); el.scrollTop=el.scrollHeight; }
+      // R7.8.3: read-only ICE route observation; never changes connection policy.
+      async function r83Route(connection) {
+        const pc=connection?.peerConnection;
+        if(!pc || typeof pc.getStats!=='function') return 'unknown';
+        if(pc.connectionState==='closed' || pc.iceConnectionState==='failed' || pc.iceConnectionState==='disconnected') return 'unknown';
+        const stats=await pc.getStats();
+        const pairs=new Set();
+        stats.forEach(x=>{if(x.type==='transport' && x.selectedCandidatePairId) pairs.add(x.selectedCandidatePairId);});
+        if(!pairs.size) stats.forEach(x=>{if(x.type==='candidate-pair' && x.state==='succeeded' && (x.selected===true || x.nominated===true)) pairs.add(x.id);});
+        if(pairs.size!==1) return 'unknown';
+        const pair=stats.get([...pairs][0]);
+        if(!pair || pair.state!=='succeeded') return 'unknown';
+        const a=stats.get(pair.localCandidateId)?.candidateType, b=stats.get(pair.remoteCandidateId)?.candidateType;
+        if(a==='relay'||b==='relay') return 'relay';
+        if(a==='host'&&b==='host') return 'host';
+        if(['host','srflx','prflx'].includes(a)&&['host','srflx','prflx'].includes(b)) return 'direct';
+        return 'unknown';
+      }
+      function r83Label(kind){return ({relay:'TURN Relay',host:r7text('로컬 직접 연결','Local Direct'),direct:r7text('STUN/P2P 직접 연결','STUN/P2P Direct'),unknown:r7text('확인 중 / 미확인','Checking / Unknown'),off:r7text('꺼짐','Off')})[kind]||'—';}
+      let r83Busy=false;
+      async function r83Refresh(){
+        if(r83Busy || views.pc.classList.contains('hidden')) return;
+        r83Busy=true;
+        try {
+          const target=r7.target, sender=connectedSenders.get(target), conn=sender?.conn, call=r7.call, enabled=r7.enabled;
+          const safe=c=>r83Route(c).catch(()=> 'unknown');
+          const [data,video]=await Promise.all([conn?.open?safe(conn):'unknown',enabled&&call?safe(call):enabled?'unknown':'off']);
+          if(target!==r7.target || conn!==connectedSenders.get(target)?.conn || call!==r7.call || enabled!==r7.enabled) return;
+          const el=r7el('r83-paths');
+          const lines=[[r7text('파일 전송 / 제어','File transfer / control'),data],[r7text('실시간 프리뷰','Live preview'),video]];
+          el.replaceChildren(...lines.map(([label,kind])=>{const row=document.createElement('div');row.className='flex justify-between gap-2';const a=document.createElement('span'),b=document.createElement('span');a.textContent=label;b.textContent=r83Label(kind);b.className=kind==='relay'?'text-amber-300':kind==='host'||kind==='direct'?'text-emerald-300':'text-slate-400';row.append(a,b);return row;}));
+        } finally {r83Busy=false;}
+      }
+      setInterval(()=>{void r83Refresh();},2000);
       function r7PhoneClose() { const c=r7.phoneCall; r7.phoneCall=null; r7.phoneToken=''; if(c) try{c.close()}catch(_){} }
       function r7PhoneState() { if(phoneConn?.open) reply(phoneConn,{type:'previewState',switching:cameraBusy,lens:mediaStream?.getVideoTracks()[0]?.getSettings()?.facingMode || facingMode,ready:!!mediaStream?.getVideoTracks().some(t=>t.readyState==='live'),share:r7el('r7-consent').checked,recSeconds:isRecording?recSeconds:0}); }
       function r7PhoneRequest(conn,msg) {
@@ -2838,7 +2873,7 @@
         const eligible=[...connectedSenders.entries()].filter(([k,s])=>s.conn.open && s.clientId);
         const prev=extra.value; extra.replaceChildren(...eligible.map(([k,s])=>new Option(s.deviceName,k))); if(eligible.some(([k])=>k===prev))extra.value=prev; extra.classList.toggle('hidden',!all);
         const target=all?extra.value:select.value, sender=connectedSenders.get(target);
-        if(target!==r7.target){r7Reset();r7.target=target;}
+        if(target!==r7.target){r7Reset();r7.target=target;r7el('r83-paths').replaceChildren();}
         if(!r7.enabled || !sender?.conn.open || !sender.share || (!sender.ready && !sender.switching)){if(r7.token || r7.call)r7Reset();}
         else if(!sender.switching && !r7.call && Date.now()>=r7.retryAfter && (!r7.token || Date.now()-r7.requested>12000)){r7.token=crypto.randomUUID?.()||String(Math.random());r7.requested=Date.now();r7Log('Preview request · '+sender.deviceName);reply(sender.conn,{type:'previewRequest',token:r7.token});}
         
