@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.6 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.7 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -53,7 +53,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.6</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.7</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -207,7 +207,7 @@
             <div class="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
               <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
                 <input id="pc-qr-include-turn" type="checkbox" class="rounded bg-slate-950 border-slate-700 text-indigo-500 focus:ring-0" />
-                <span>QR에 외부망(TURN) 설정 포함</span>
+                <span data-i18n="qrIncludeTurnLabel">QR에 외부망(TURN) 설정 포함</span>
               </label>
               <span id="pc-qr-turn-badge" class="text-[10px] text-slate-500">TURN 미설정</span>
             </div>
@@ -640,10 +640,10 @@
 
         const status = getTurnQrStatus();
         if (status.valid) {
-          badgeEl.textContent = "TURN 설정됨 (QR 포함 선택 필요)";
+          badgeEl.textContent = tr("qrTurnConfiguredLabel");
           badgeEl.className = "text-[10px] text-emerald-400 font-semibold";
         } else {
-          badgeEl.textContent = "TURN 미설정";
+          badgeEl.textContent = tr("qrTurnNotConfiguredLabel");
           badgeEl.className = "text-[10px] text-slate-500";
         }
 
@@ -2467,6 +2467,9 @@
       let phoneStatusState = "disconnected";
       const I18N = {
         ko: {
+          qrIncludeTurnLabel: "QR에 외부망(TURN) 설정 포함",
+          qrTurnConfiguredLabel: "TURN 설정됨 (QR 포함 선택 필요)",
+          qrTurnNotConfiguredLabel: "TURN 미설정",
           turnQrNotice: "이 QR에는 TURN 접속 정보가 포함됩니다. 신뢰할 수 있는 대상에게만 공유하고 단기 발급 인증을 사용하세요. 외부 접속은 공개 HTTPS URL을 사용하세요.",
           turnCleared: "외부망(TURN) 설정이 초기화되었습니다.",
           turnDefaultFilled: "기본 TURN 서버 정보가 채워졌습니다. '저장 및 적용'을 눌러주세요.",
@@ -2606,6 +2609,9 @@
           remotePhotoOnPhone: "PC 원격 제어로 사진을 촬영했습니다."
         },
         en: {
+          qrIncludeTurnLabel: "Include external network (TURN) settings in QR",
+          qrTurnConfiguredLabel: "TURN configured (select to include in QR)",
+          qrTurnNotConfiguredLabel: "TURN not configured",
           turnQrNotice: "This QR contains TURN credentials. Share only with trusted people and use short-lived credentials. Use a public HTTPS URL for external access.",
           turnCleared: "External (TURN) settings have been reset.",
           turnDefaultFilled: "Default TURN server info filled. Click 'Save & Apply'.",
@@ -2795,7 +2801,7 @@
         }
         refreshFolderUI();
         renderFilterTabs();
-        renderRemoteControlPanel();
+        renderConnectedDevices();
         updateQrTurnStatusUI();
         try {
           localStorage.setItem("snap2pc_lang", currentLang);
@@ -2840,7 +2846,7 @@
         r7el('r7-lens').textContent=r7Lens(sender);r7el('r7-name').textContent=sender?.deviceName||'';
         r7el('r7-rec').classList.toggle('hidden',!sender?.isRecording); const sec=sender?.recSeconds||0;r7el('r7-rec').textContent='REC '+String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
         r7el('r7-switch').disabled=!sender?.conn.open || !sender.clientId || !!sender.pending || !!sender.isRecording;
-        r7el('r7-switch').disabled ||= !!sender?.switching; r7el('r7-switch').textContent=sender?.switching||sender?.pending?r7text('카메라 전환 중...','Switching camera...'):r7text('카메라 전환','Switch camera');r7el('r7-toggle').textContent=r7.enabled?'프리뷰 OFF':'프리뷰 ON';r7el('r7-consent-label').textContent=r7text('노트북에 실시간 카메라 화면 공유 허용','Allow live camera preview on PC');r7el('r7-log-title').textContent=r7text('연동 동작 로그','Event log');
+        r7el('r7-switch').disabled ||= !!sender?.switching; r7el('r7-switch').textContent=sender?.switching||sender?.pending?r7text('카메라 전환 중...','Switching camera...'):r7text('카메라 전환','Switch camera');r7el('r7-toggle').textContent=r7.enabled?r7text('프리뷰 OFF','Preview OFF'):r7text('프리뷰 ON','Preview ON');r7el('r7-consent-label').textContent=r7text('노트북에 실시간 카메라 화면 공유 허용','Allow live camera preview on PC');r7el('r7-log-title').textContent=r7text('연동 동작 로그','Event log');
       }
       r7el('r7-consent').addEventListener('change',()=>{if(!r7el('r7-consent').checked)r7PhoneClose();r7PhoneState();});
       r7el('r7-target').addEventListener('change',r7Sync);
