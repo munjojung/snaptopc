@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.8.1 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.8.2 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -52,7 +52,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.8.1</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.8.2</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -1891,6 +1891,7 @@
             return;
           }
           try { conn.send({ type: "heartbeat" }); } catch (e) {}
+          r7PhoneState();
         }, 8000);
       }
 
@@ -2806,7 +2807,7 @@
       });
 
       // R7: independent, video-only preview channel. Never stop source tracks on call close.
-      const r7 = {enabled:true, target:'', token:'', call:null, requested:0, phoneCall:null, phoneToken:''};
+      const r7 = {enabled:true, target:'', token:'', call:null, requested:0, phoneCall:null, phoneToken:'', lastLive:0, retryAfter:0};
       const r7el = id => document.getElementById(id);
       const r7text = (ko,en) => currentLang === 'ko' ? ko : en;
       function r7Lens(s) { return s?.lens === 'user' ? r7text('전면','Front') : s?.lens === 'environment' ? r7text('후면','Rear') : '—'; }
@@ -2823,7 +2824,15 @@
         try { const c=phonePeer.call(conn.peer,new MediaStream(mediaStream.getVideoTracks()),{metadata:{kind:'r7-preview',token:msg.token}}); if(!c)return; r7.phoneCall=c; r7.phoneToken=msg.token; const clear=()=>{if(r7.phoneCall===c){r7.phoneCall=null;r7.phoneToken='';}}; c.on('close',clear); c.on('error',clear); } catch(e){console.warn('preview',e);}
       }
       function r7Reset() { const old=connectedSenders.get(r7.target); if(old?.conn.open) reply(old.conn,{type:'previewRequest',stop:true}); const c=r7.call; r7.call=null; if(c)try{c.close()}catch(_){} r7el('r7-video').srcObject=null; r7.token=''; r7.requested=0; }
-      function r7AcceptCall(c) { const sender=connectedSenders.get(c.peer); if(!r7.enabled || !sender?.conn.open || c.peer!==r7.target || !r7.token || c.metadata?.kind!=='r7-preview' || c.metadata.token!==r7.token || r7.call){c.close();return;} r7.call=c; const clear=()=>{if(r7.call===c){r7.call=null;r7el('r7-video').srcObject=null;r7.token='';r7.requested=0; queueMicrotask(r7Sync);}}; c.on('close',clear); c.on('error',clear); c.on('stream',stream=>{if(r7.call!==c)return; r7el('r7-video').srcObject=stream; r7el('r7-video').play().catch(()=>{}); r7Log('Live preview · '+sender.deviceName);}); try{c.answer();}catch(e){clear();c.close();} }
+      function r7AcceptCall(c) {
+        const sender=connectedSenders.get(c.peer);
+        if(!r7.enabled || !sender?.conn.open || c.peer!==r7.target || !r7.token || c.metadata?.kind!=='r7-preview' || c.metadata.token!==r7.token || r7.call){c.close();return;}
+        r7.call=c; r7.lastLive=Date.now();
+        const clear=(reason)=>{if(r7.call!==c)return; r7Log('Preview · '+reason); r7Reset(); r7.retryAfter=Date.now()+2000;};
+        c.on('close',()=>clear('closed')); c.on('error',e=>clear(e?.message||'media error'));
+        c.on('stream',stream=>{if(r7.call!==c)return; const v=r7el('r7-video'); v.muted=true; v.srcObject=stream; v.play().catch(e=>r7Log('Preview playback · '+e.name)); r7Log('Preview stream received · '+sender.deviceName);});
+        try{c.answer(); const pc=c.peerConnection; if(pc){pc.addEventListener('iceconnectionstatechange',()=>{if(r7.call!==c)return; r7Log('Preview ICE · '+pc.iceConnectionState); if(pc.iceConnectionState==='failed')clear('ICE failed');});}}catch(e){clear(e?.message||'answer failed');}
+      }
       function r7Sync() {
         const select=r7el('pc-remote-target'), extra=r7el('r7-target'), all=select.value==='ALL';
         const eligible=[...connectedSenders.entries()].filter(([k,s])=>s.conn.open && s.clientId);
@@ -2831,9 +2840,12 @@
         const target=all?extra.value:select.value, sender=connectedSenders.get(target);
         if(target!==r7.target){r7Reset();r7.target=target;}
         if(!r7.enabled || !sender?.conn.open || !sender.share || (!sender.ready && !sender.switching)){if(r7.token || r7.call)r7Reset();}
-        else if(!sender.switching && !r7.call && (!r7.token || Date.now()-r7.requested>12000)){r7.token=crypto.randomUUID?.()||String(Math.random());r7.requested=Date.now();reply(sender.conn,{type:'previewRequest',token:r7.token});}
-        else if(r7.call && !r7el('r7-video').srcObject && Date.now()-r7.requested>20000)r7Reset();
+        else if(!sender.switching && !r7.call && Date.now()>=r7.retryAfter && (!r7.token || Date.now()-r7.requested>12000)){r7.token=crypto.randomUUID?.()||String(Math.random());r7.requested=Date.now();r7Log('Preview request · '+sender.deviceName);reply(sender.conn,{type:'previewRequest',token:r7.token});}
+        
         const v=r7el('r7-video'), live=!!(r7.enabled && v.srcObject?.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted) && v.readyState>=2 && !v.paused);
+        if(live) r7.lastLive=Date.now();
+        else if(r7.call && !sender?.switching && Date.now()-r7.lastLive>20000){r7Log('Preview timeout · retry');r7Reset();r7.retryAfter=Date.now()+2000;}
+        else if(r7.call && v.srcObject && v.paused) v.play().catch(()=>{});
         r7el('r7-live').classList.toggle('hidden',!live);r7el('r7-status').classList.toggle('hidden',live);
         r7el('r7-status').textContent=!r7.enabled?r7text('프리뷰 OFF','Preview off'):!sender?.share?r7text('휴대폰에서 화면 공유 허용을 선택하세요','Allow preview on phone'):r7text('카메라 화면 연결 중','Connecting preview');
         r7el('r7-lens').textContent=r7Lens(sender);r7el('r7-name').textContent=sender?.deviceName||'';
