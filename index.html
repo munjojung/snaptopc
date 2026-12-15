@@ -304,6 +304,7 @@
           </span>
         </div>
 
+        <p id="phone-connection-detail" class="text-[11px] text-slate-400 break-all" aria-live="polite"></p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label data-i18n="deviceNameLabel" class="block text-[11px] text-slate-400 mb-1">내 기기 이름 (구분용)</label>
@@ -553,7 +554,7 @@
       function updateTurnIndicator() {
         const dot = document.getElementById("turn-indicator-dot");
         const cfg = getTurnConfig();
-        const isActive = cfg.enabled && cfg.urls.trim().length > 0;
+        const isActive = getTurnQrStatus().valid;
         if (dot) {
           dot.className = isActive
             ? "w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400"
@@ -602,8 +603,8 @@
 
       function getTurnQrStatus() {
         const cfg = getTurnConfig();
-        if (!cfg.enabled || !cfg.urls.trim()) {
-          return { valid: false, reason: "TURN 설정 꺼짐 또는 URL 없음", encoded: "" };
+        if (!cfg.enabled || !cfg.urls.split(",").some(u => /^turns?:/i.test(u.trim())) || !cfg.username.trim() || !cfg.credential.trim()) {
+          return { valid: false, reason: "TURN OFF 또는 서버 주소/인증정보 누락", encoded: "" };
         }
         const encoded = encodeTurnPayload(cfg);
         if (!encoded) {
@@ -620,7 +621,7 @@
 
         const status = getTurnQrStatus();
         if (status.valid) {
-          badgeEl.textContent = "TURN 설정됨";
+          badgeEl.textContent = "TURN 설정됨 (QR 포함 선택 필요)";
           badgeEl.className = "text-[10px] text-emerald-400 font-semibold";
         } else {
           badgeEl.textContent = "TURN 미설정";
@@ -896,9 +897,7 @@
         }
         try {
           const targetUrl = new URL(baseStr);
-          if (targetUrl.pathname === "/" || !targetUrl.pathname) {
-            targetUrl.pathname = window.location.pathname;
-          }
+          // Preserve the explicitly supplied URL path.
           targetUrl.searchParams.set("room", code);
 
           const includeTurnEl = document.getElementById("pc-qr-include-turn");
@@ -937,7 +936,9 @@
         const previewEl = document.getElementById("pc-qr-url-preview");
         const warnEl = document.getElementById("pc-qr-localhost-warn");
         if (previewEl) {
-          previewEl.textContent = joinUrl;
+          const safePreview = new URL(joinUrl);
+          safePreview.searchParams.delete("turn");
+          previewEl.textContent = safePreview.toString();
         }
         if (warnEl) {
           const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(joinUrl);
@@ -976,7 +977,8 @@
       }
 
       const qrUrlInput = document.getElementById("pc-qr-base-url");
-      const savedQrBaseUrl = localStorage.getItem(PC_QR_URL_STORAGE_KEY);
+      let savedQrBaseUrl = "";
+      try { savedQrBaseUrl = localStorage.getItem(PC_QR_URL_STORAGE_KEY); } catch (_) {}
       qrUrlInput.value = savedQrBaseUrl || getDefaultQrBaseUrl();
 
       qrUrlInput.addEventListener("input", () => {
@@ -1031,7 +1033,7 @@
         pcRoomCode = normalized;
         savePcRoomCode(pcRoomCode);
         document.getElementById("pc-room-code").textContent = pcRoomCode;
-        renderPcQrCode(pcRoomCode);
+        try { renderPcQrCode(pcRoomCode); } catch (_) { showToast("QR generation failed / QR 생성 실패", "error"); }
 
         const badge = document.getElementById("pc-status-badge");
         badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300";
@@ -1093,7 +1095,7 @@
           } else {
             badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-500/15 text-red-300";
             badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-400"></span><span data-i18n="connError">${tr("connError")}</span>`;
-            showToast(tr("connFailed"), "error");
+            showToast(tr("connFailed") + " (" + (err?.type || "peer-error") + ")", "error");
           }
         });
       }
@@ -1330,7 +1332,7 @@
 
         let sendersChanged = false;
         for (const [peerId, s] of connectedSenders.entries()) {
-          if (!s.conn?.open || now - (s.lastSeen || 0) > STALE_TIMEOUT_MS) {
+          if (!s.conn || now - (s.lastSeen || 0) > STALE_TIMEOUT_MS) {
             retireConnection(s.conn);
             connectedSenders.delete(peerId);
             sendersChanged = true;
@@ -1647,12 +1649,16 @@
       let flushAgain = false;
       let currentSendingId = null;
 
+      let fallbackClientId = null;
       function getTransferClientId() {
         const key = "snap2pc_transfer_client_id";
-        let id = localStorage.getItem(key);
+        let id = null;
+        try { id = localStorage.getItem(key); } catch (_) {}
+        if (!id) id = fallbackClientId;
         if (!id || id.length < 8) {
           id = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Date.now()) + Math.random().toString(36).slice(2, 12));
-          localStorage.setItem(key, id);
+          fallbackClientId = id;
+          try { localStorage.setItem(key, id); } catch (_) {}
         }
         return id;
       }
@@ -1706,7 +1712,8 @@
 
       function initPhoneMode(prefillRoomCode = "") {
         showView("phone");
-        const savedName = localStorage.getItem("snap2pc_device_name");
+        let savedName = "";
+        try { savedName = localStorage.getItem("snap2pc_device_name"); } catch (_) {}
         if (savedName) {
           document.getElementById("phone-device-name").value = savedName;
         } else {
@@ -1721,13 +1728,13 @@
           try { roomInput.value = localStorage.getItem("snap2pc_last_phone_room") || roomInput.value || DEFAULT_PC_ROOM_CODE; } catch (_) {}
         }
 
-        renderPhoneQueue();
-        startCamera();
+        renderPhoneQueue().catch(() => {});
 
         const targetCode = roomInput.value.trim().toUpperCase();
         if (targetCode) {
           connectPhoneToPc(targetCode);
         }
+        startCamera();
       }
 
       document.getElementById("btn-mode-phone").addEventListener("click", () => initPhoneMode());
@@ -1770,6 +1777,11 @@
         }, 8000);
       }
 
+      function connectionDiagnostic(stage, code) {
+        const el = document.getElementById("phone-connection-detail");
+        if (el) el.textContent = `${code} · ${stage} · TURN ${getTurnQrStatus().valid ? "configured" : "not configured"}`;
+      }
+
       function connectPhoneToPc(roomCode, isAutoRetry = false) {
         const code = normalizeRoomCode(roomCode);
         if (code.length < 3 || code.length > 12) {
@@ -1793,7 +1805,8 @@
           try { phonePeer.destroy(); } catch (e) {}
         }
 
-        const peer = new Peer({
+        let peer;
+        try { peer = new Peer({
           debug: 1,
           pingInterval: 5000,
           config: {
@@ -1801,12 +1814,20 @@
             iceCandidatePoolSize: 4
           }
         });
+        } catch (err) {
+          setPhoneStatus("disconnected");
+          connectionDiagnostic("peer-init-error", code);
+          schedulePhoneReconnect(code);
+          return;
+        }
         phonePeer = peer;
+        connectionDiagnostic("signaling", code);
 
         let connTimeout;
         const fail = (reason) => {
           if (generation !== connectGeneration || phonePeer !== peer) return;
           console.warn("SnapToPC connection:", reason);
+          connectionDiagnostic(reason, code);
           ++connectGeneration;
           clearTimeout(connTimeout); clearInterval(phoneHeartbeatTimer);
           isPhoneConnected = false; phoneConn = null; phonePeer = null;
@@ -1821,6 +1842,7 @@
 
         peer.on("open", () => {
           if (generation !== connectGeneration || phonePeer !== peer) return;
+          connectionDiagnostic("webrtc-negotiation", code);
           let connection;
           try { connection = peer.connect("snap2pc-" + code, { reliable: true }); } catch (e) { fail(String(e)); return; }
           if (!connection) { fail("no-data-connection"); return; }
@@ -1834,6 +1856,7 @@
             try { localStorage.setItem("snap2pc_last_phone_room", code); } catch (_) {}
             startPhoneHeartbeat(connection, generation);
             setPhoneStatus("connected");
+            connectionDiagnostic("connected", code);
             const devName = document.getElementById("phone-device-name").value.trim() || "Phone";
             try {
               phoneConn.send({ type: "hello", clientId: getTransferClientId(), deviceName: devName, isRecording });
@@ -2585,6 +2608,9 @@
         }
       }
 
+      if (turnParam) {
+        try { const clean = new URL(location.href); clean.searchParams.delete("turn"); history.replaceState(null, "", clean); } catch (_) {}
+      }
       const roomParam = params.get("room");
       if (roomParam) {
         initPhoneMode(roomParam);
