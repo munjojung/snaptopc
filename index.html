@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.3 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.4 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -53,7 +53,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.3</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.4</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -1385,7 +1385,7 @@
         if (!registered || registered.conn !== conn) return;
         registered.lastSeen = Date.now();
 
-        if (data.type === "previewState") { Object.assign(registered,{lens:data.lens,ready:!!data.ready,share:!!data.share,recSeconds:Number(data.recSeconds)||0}); renderConnectedDevices(); return; }
+        if (data.type === "previewState") { Object.assign(registered,{lens:data.lens,switching:!!data.switching,ready:!!data.ready,share:!!data.share,recSeconds:Number(data.recSeconds)||0}); renderConnectedDevices(); r7Sync(); return; }
         if (data.type === "heartbeat") {
           reply(conn, { type: "heartbeatAck" });
           return;
@@ -1782,27 +1782,53 @@
       }
 
       let cameraBusy = false;
-      async function startCamera() {
-        if (cameraBusy || isRecording || finalizing) return;
+      async function startCamera(target = facingMode) {
+        if (typeof target !== 'string') target = facingMode;
+        if (cameraBusy || isRecording || finalizing) return false;
         cameraBusy = true;
-        r7PhoneClose();
-        if (mediaStream) {
-          mediaStream.getTracks().forEach((t) => t.stop());
-          mediaStream = null;
-        }
+        const previous = facingMode;
+        const audio = mediaStream?.getAudioTracks().filter(t => t.readyState === 'live') || [];
+        const oldVideo = mediaStream?.getVideoTracks() || [];
+        const call = r7.phoneCall;
+        let next = null;
+        let success = false;
+        r7PhoneState();
         try {
-          mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode },
-            audio: true
-          });
-          const videoEl = document.getElementById("phone-preview");
-          videoEl.srcObject = mediaStream;
-          document.getElementById("phone-camera-placeholder").classList.add("hidden");
+          // Release the old camera first for iOS single-camera capture.
+          oldVideo.forEach(t => t.stop());
+          next = await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:target}},audio:!audio.length});
+          const track = next.getVideoTracks()[0];
+          if (!track || track.readyState !== 'live') throw new Error('Camera unavailable');
+          mediaStream = new MediaStream([track,...audio,...next.getAudioTracks()]);
+          facingMode = target;
+          document.getElementById('phone-preview').srcObject = mediaStream;
+          document.getElementById('phone-camera-placeholder').classList.add('hidden');
+          success = true;
+          if (call && r7.phoneCall === call) {
+            try {
+              const sender = call.peerConnection?.getSenders().find(x => x.track?.kind === 'video');
+              if (!sender) throw new Error('Preview sender unavailable');
+              await sender.replaceTrack(track);
+            } catch (err) { console.warn('Preview track replacement failed',err); if(r7.phoneCall===call) r7PhoneClose(); }
+          }
         } catch (err) {
-          console.warn("Camera access failed:", err);
-          showToast(tr("cameraBlocked"), "error");
-          document.getElementById("phone-camera-placeholder").classList.remove("hidden");
-        } finally { cameraBusy = false; notifyPcRecordingState(); r7PhoneState(); }
+          console.warn('Camera access failed:',err);
+          next?.getTracks().forEach(t=>t.stop());
+          r7PhoneClose();
+          try {
+            const restored = await navigator.mediaDevices.getUserMedia({video:{facingMode:previous},audio:!audio.length});
+            mediaStream = new MediaStream([...restored.getTracks(),...audio]);
+            facingMode = previous;
+            document.getElementById('phone-preview').srcObject = mediaStream;
+            document.getElementById('phone-camera-placeholder').classList.add('hidden');
+          } catch (_) {
+            audio.forEach(t=>t.stop()); mediaStream=null;
+            document.getElementById('phone-preview').srcObject=null;
+            document.getElementById('phone-camera-placeholder').classList.remove('hidden');
+          }
+          showToast(tr('cameraBlocked'),'error');
+        } finally { cameraBusy=false; notifyPcRecordingState(); }
+        return success;
       }
 
       function initPhoneMode(prefillRoomCode = "") {
@@ -1840,8 +1866,7 @@
           showToast(tr("cannotSwitchWhileRec"), "error");
           return;
         }
-        facingMode = facingMode === "environment" ? "user" : "environment";
-        startCamera();
+        if (!cameraBusy && !finalizing && !remoteBusy) startCamera(facingMode === "environment" ? "user" : "environment");
       });
 
       document.getElementById("phone-device-name").addEventListener("change", (e) => {
@@ -2170,7 +2195,7 @@
           if (action === "startRec") ok = await startPhoneRecording(true);
           else if (action === "stopRec") ok = await stopPhoneRecording(true);
           else if (action === "takePhoto") ok = await capturePhonePhoto(true);
-          else if (action === "switchCamera" && !isRecording && !finalizing && !cameraBusy) { facingMode = facingMode === "environment" ? "user" : "environment"; await startCamera(); ok = !!mediaStream; }
+          else if (action === "switchCamera" && !isRecording && !finalizing && !cameraBusy) { ok = await startCamera(facingMode === "environment" ? "user" : "environment"); }
         } catch(e) { showToast(String(e), "error"); }
         finally { remoteBusy = false; reply(conn, {type:"remoteAck", action, requestId, status:ok?"ok":"error", isRecording}); }
       }
@@ -2741,7 +2766,7 @@
       function r7Lens(s) { return s?.lens === 'user' ? r7text('전면','Front') : s?.lens === 'environment' ? r7text('후면','Rear') : '—'; }
       function r7Log(message) { const el=r7el('r7-log'), row=document.createElement('div'); row.textContent=new Date().toLocaleTimeString()+' · '+message; el.append(row); while(el.children.length>60) el.firstChild.remove(); el.scrollTop=el.scrollHeight; }
       function r7PhoneClose() { const c=r7.phoneCall; r7.phoneCall=null; r7.phoneToken=''; if(c) try{c.close()}catch(_){} }
-      function r7PhoneState() { if(phoneConn?.open) reply(phoneConn,{type:'previewState',lens:mediaStream?.getVideoTracks()[0]?.getSettings()?.facingMode || facingMode,ready:!!mediaStream?.getVideoTracks().some(t=>t.readyState==='live'),share:r7el('r7-consent').checked,recSeconds:isRecording?recSeconds:0}); }
+      function r7PhoneState() { if(phoneConn?.open) reply(phoneConn,{type:'previewState',switching:cameraBusy,lens:mediaStream?.getVideoTracks()[0]?.getSettings()?.facingMode || facingMode,ready:!!mediaStream?.getVideoTracks().some(t=>t.readyState==='live'),share:r7el('r7-consent').checked,recSeconds:isRecording?recSeconds:0}); }
       function r7PhoneRequest(conn,msg) {
         if(conn!==phoneConn || !conn.open) return;
         if(msg.stop) { r7PhoneClose(); return; }
@@ -2752,15 +2777,15 @@
         try { const c=phonePeer.call(conn.peer,new MediaStream(mediaStream.getVideoTracks()),{metadata:{kind:'r7-preview',token:msg.token}}); if(!c)return; r7.phoneCall=c; r7.phoneToken=msg.token; const clear=()=>{if(r7.phoneCall===c){r7.phoneCall=null;r7.phoneToken='';}}; c.on('close',clear); c.on('error',clear); } catch(e){console.warn('preview',e);}
       }
       function r7Reset() { const old=connectedSenders.get(r7.target); if(old?.conn.open) reply(old.conn,{type:'previewRequest',stop:true}); const c=r7.call; r7.call=null; if(c)try{c.close()}catch(_){} r7el('r7-video').srcObject=null; r7.token=''; r7.requested=0; }
-      function r7AcceptCall(c) { const sender=connectedSenders.get(c.peer); if(!r7.enabled || !sender?.conn.open || c.peer!==r7.target || !r7.token || c.metadata?.kind!=='r7-preview' || c.metadata.token!==r7.token || r7.call){c.close();return;} r7.call=c; const clear=()=>{if(r7.call===c){r7.call=null;r7el('r7-video').srcObject=null;r7.token='';r7.requested=0;}}; c.on('close',clear); c.on('error',clear); c.on('stream',stream=>{if(r7.call!==c)return; r7el('r7-video').srcObject=stream; r7el('r7-video').play().catch(()=>{}); r7Log('Live preview · '+sender.deviceName);}); try{c.answer();}catch(e){clear();c.close();} }
+      function r7AcceptCall(c) { const sender=connectedSenders.get(c.peer); if(!r7.enabled || !sender?.conn.open || c.peer!==r7.target || !r7.token || c.metadata?.kind!=='r7-preview' || c.metadata.token!==r7.token || r7.call){c.close();return;} r7.call=c; const clear=()=>{if(r7.call===c){r7.call=null;r7el('r7-video').srcObject=null;r7.token='';r7.requested=0; queueMicrotask(r7Sync);}}; c.on('close',clear); c.on('error',clear); c.on('stream',stream=>{if(r7.call!==c)return; r7el('r7-video').srcObject=stream; r7el('r7-video').play().catch(()=>{}); r7Log('Live preview · '+sender.deviceName);}); try{c.answer();}catch(e){clear();c.close();} }
       function r7Sync() {
         const select=r7el('pc-remote-target'), extra=r7el('r7-target'), all=select.value==='ALL';
         const eligible=[...connectedSenders.entries()].filter(([k,s])=>s.conn.open && s.clientId);
         const prev=extra.value; extra.replaceChildren(...eligible.map(([k,s])=>new Option(s.deviceName,k))); if(eligible.some(([k])=>k===prev))extra.value=prev; extra.classList.toggle('hidden',!all);
         const target=all?extra.value:select.value, sender=connectedSenders.get(target);
         if(target!==r7.target){r7Reset();r7.target=target;}
-        if(!r7.enabled || !sender?.conn.open || !sender.share || !sender.ready){if(r7.token || r7.call)r7Reset();}
-        else if(!r7.call && (!r7.token || Date.now()-r7.requested>12000)){r7.token=crypto.randomUUID?.()||String(Math.random());r7.requested=Date.now();reply(sender.conn,{type:'previewRequest',token:r7.token});}
+        if(!r7.enabled || !sender?.conn.open || !sender.share || (!sender.ready && !sender.switching)){if(r7.token || r7.call)r7Reset();}
+        else if(!sender.switching && !r7.call && (!r7.token || Date.now()-r7.requested>12000)){r7.token=crypto.randomUUID?.()||String(Math.random());r7.requested=Date.now();reply(sender.conn,{type:'previewRequest',token:r7.token});}
         else if(r7.call && !r7el('r7-video').srcObject && Date.now()-r7.requested>20000)r7Reset();
         const v=r7el('r7-video'), live=!!(r7.enabled && v.srcObject?.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted) && v.readyState>=2 && !v.paused);
         r7el('r7-live').classList.toggle('hidden',!live);r7el('r7-status').classList.toggle('hidden',live);
@@ -2768,7 +2793,7 @@
         r7el('r7-lens').textContent=r7Lens(sender);r7el('r7-name').textContent=sender?.deviceName||'';
         r7el('r7-rec').classList.toggle('hidden',!sender?.isRecording); const sec=sender?.recSeconds||0;r7el('r7-rec').textContent='REC '+String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
         r7el('r7-switch').disabled=!sender?.conn.open || !sender.clientId || !!sender.pending || !!sender.isRecording;
-        r7el('r7-switch').textContent=r7text('카메라 전환','Switch camera');r7el('r7-toggle').textContent=r7.enabled?'프리뷰 OFF':'프리뷰 ON';r7el('r7-consent-label').textContent=r7text('노트북에 실시간 카메라 화면 공유 허용','Allow live camera preview on PC');r7el('r7-log-title').textContent=r7text('연동 동작 로그','Event log');
+        r7el('r7-switch').disabled ||= !!sender?.switching; r7el('r7-switch').textContent=sender?.switching||sender?.pending?r7text('카메라 전환 중...','Switching camera...'):r7text('카메라 전환','Switch camera');r7el('r7-toggle').textContent=r7.enabled?'프리뷰 OFF':'프리뷰 ON';r7el('r7-consent-label').textContent=r7text('노트북에 실시간 카메라 화면 공유 허용','Allow live camera preview on PC');r7el('r7-log-title').textContent=r7text('연동 동작 로그','Event log');
       }
       r7el('r7-consent').addEventListener('change',()=>{if(!r7el('r7-consent').checked)r7PhoneClose();r7PhoneState();});
       r7el('r7-target').addEventListener('change',r7Sync);
