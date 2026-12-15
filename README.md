@@ -1,8 +1,8 @@
-# SnapToPC — R7.6
+# SnapToPC — R7.8.3
 
 - 로컬 프로젝트: `C:\python_workspace\snaptopc`
 - 서비스: https://munjojung.github.io/snaptopc/
-- 기준 릴리스: R7.6 (2026-12-15)
+- 기준 릴리스: R7.8.3 (2026-12-15)
 
 ## 시스템 동작 구조 (System Architecture)
 
@@ -186,11 +186,11 @@ flowchart LR
 
 | QR 연결 코드 포함 | 포함 | 포함 |
 
-| QR TURN URL 포함 | 미포함 | 포함 |
+| QR TURN URL 포함 | 미포함 | 유효한 설정 및 QR 포함 선택 시 |
 
-| QR Username 포함 | 미포함 | 포함 |
+| QR Username 포함 | 미포함 | QR 포함 선택 시 |
 
-| QR Credential 포함 | 미포함 | 포함 |
+| QR Credential 포함 | 미포함 | QR 포함 선택 시 |
 
 | 휴대폰 TURN 수동 설정 | 불필요 | 불필요 |
 
@@ -218,7 +218,7 @@ https://munjojung.github.io/snaptopc/?room=Z9PZT
 
 ```
 
-#### TURN ON
+#### TURN ON 및 QR에 외부망(TURN) 설정 포함 선택
 
 QR 코드에는 연결 코드와 Base64로 인코딩된 TURN 접속 정보가
 
@@ -226,7 +226,7 @@ QR 코드에는 연결 코드와 Base64로 인코딩된 TURN 접속 정보가
 
 ```text
 
-https://munjojung.github.io/snaptopc/?room=Z9PZT#turn=TOKEN
+https://munjojung.github.io/snaptopc/?room=Z9PZT&turn=TOKEN
 
 ```
 
@@ -422,6 +422,8 @@ sequenceDiagram
 
 ### 8. 오프라인 전송 지원 (Offline Transfer)
 
+R7.8 이후 앱 자체의 오프라인 실행 및 캐싱은 17장을 참고합니다.
+
 ```mermaid
 
 flowchart TD
@@ -532,7 +534,7 @@ SnapToPC는 한국어와 영어 인터페이스를 지원합니다.
 
 인증 정보의 유효성 및 네트워크 환경에 따라 달라질 수 있습니다.
 
-### 12. 최신 기능 및 사용 방법 (R7.6)
+### 12. 최신 기능 및 사용 방법 (R7.8.3)
 
 #### PC 수신 및 원격 촬영
 
@@ -613,7 +615,13 @@ sequenceDiagram
 | R7.3 | 기본 수신 폴더 표시 지정, 권한 안내 및 관련 버튼 간소화 |
 | R7.4 | replaceTrack 기반 고속 카메라 전환, 마이크 재사용 및 복구 |
 | R7.5 | 5초 타이머 사진 촬영, 취소 및 중복 실행 방지 |
-| R7.6 | PC·휴대폰 영상 중앙 대형 카운트다운 오버레이 |
+| R7.8.3 | PC·휴대폰 영상 중앙 대형 카운트다운 오버레이 |
+
+| R7.7 | 카메라 방향, 프리뷰 및 TURN 관련 KO/EN 표시 수정 |
+| R7.8 | Offline First PWA, Service Worker 및 CDN 캐싱, 오프라인 연결 재시도 제한 |
+| R7.8.1 | 미완료 연결 목록 제외 및 45초 정리, 온라인 최신 HTML 우선 |
+| R7.8.2 | 프리뷰 상태 갱신, 자동 복구 및 ICE 진단 로그 |
+| R7.8.3 | 실제 데이터/영상 ICE 연결 경로 개별 표시, 2초 간격 조회 |
 
 ### 15. 최신 검증 상태
 
@@ -626,15 +634,51 @@ sequenceDiagram
 | R7.6 JavaScript 문법 및 ZIP 무결성 | PASS (개발 기록) |
 | R7.6 양쪽 영상 중앙 숫자 표시 및 취소 | 실제 기기 검증 필요 |
 | R7.6 저장 사진 숫자 미포함 | 실제 기기 검증 필요 |
+| R7.8.2 연결·프리뷰 복구 | 사용자 수용시험 5/5 PASS |
+| R7.8 오프라인 재실행 및 대기열 복구 | 실제 기기 검증 기록 없음 |
+| R7.8.3 연결 경로 표시 | 소스 확인, 실제 네트워크 검증 기록 없음 |
 | 최신 LTE/5G TURN 중계 실측 | 확인 기록 없음 |
 
 ### 16. 배포 및 운영
 
-- GitHub Pages 배포 파일: `index.html`
-- R7.6 배포 패키지: `SnapToPC_R7_6_countdown_overlay.zip`
-- 기존 파일을 백업한 뒤 ZIP의 `index.html`로 교체합니다.
-- PC와 휴대폰을 새로고침하고 R7.6 버전 표시를 확인합니다.
-- 기존 정상 기능의 전체 반복 시험보다 변경된 카운트다운 기능을 집중 확인합니다.
-- 카메라 공유 기본값이 ON이므로 신뢰할 수 있는 PC에만 연결하고 필요 시 공유를 끕니다.
-- 최신 GitHub Pages 배포 상태는 별도로 확인해야 합니다.
+- 배포 패키지: `SnapToPC_R7_8_3_connection_route.zip`.
+- 배포 파일: `index.html`, `sw.js`, `manifest.webmanifest`, `icon.svg` (모두 저장소 루트에 반영).
+- PC와 휴대폰에서 R7.8.3 표시를 확인합니다. 온라인에서 기존 화면을 닫고 다시 접속합니다. PC에서는 Ctrl+F5도 시도할 수 있습니다.
+- 전송 대기 자료가 있으므로 사이트 데이터 및 IndexedDB를 삭제하지 않습니다.
+- 최신 GitHub Pages 배포 상태는 별도 확인이 필요합니다.
 
+```powershell
+cd C:\python_workspace\snaptopc
+git diff --check
+git add -- index.html sw.js manifest.webmanifest icon.svg README.md USER_MANUAL_KO.md USER_MANUAL_EN.md
+git commit -m "Update SnapToPC R7.8.3 release and documentation"
+git push origin main
+```
+
+### 17. Offline First 및 연결 복구
+
+최초 온라인 실행 시 Service Worker가 HTML, manifest, icon 및 Tailwind CSS, PeerJS, QRCode.js CDN 응답을 캐싱합니다. 외부 라이브러리는 로컬 번들이 아닙니다. 설치 및 캐싱 성공 후 오프라인 재실행을 지원하도록 설계되었습니다. 온라인 탐색은 네트워크 우선(4초 제한), 실패 시 캐시로 대체합니다. 브라우저 캐시 삭제·퇴거 또는 최초 캐싱 실패 시 오프라인 실행은 보장되지 않습니다.
+
+PC 미연결 상태에서도 촬영하고 IndexedDB 대기열에 보관합니다. 인터넷 단절 시 연결 시도를 제한하고 복구 후 재연결합니다. R7.8.1은 미완료 연결을 목록에서 제외하고 45초 후 정리하며, R7.8.2는 프리뷰 상태 갱신 및 복구와 ICE 진단을 보강합니다. 실제 저장 완료 여부는 별도 확인합니다.
+
+### 18. 실제 연결 경로 및 트래픽
+
+R7.8.3은 선택된 휴대폰의 파일 전송/제어와 실시간 프리뷰 연결을 각각 `RTCPeerConnection.getStats()`로 2초마다 조회합니다. 선택된 ICE 후보 쌍을 확인하며 연결 정책은 변경하지 않습니다.
+
+| 후보 쌍 | 표시 (KO / EN) |
+|---|---|
+| host / host | 로컬 직접 연결 / Local Direct |
+| relay 포함 | TURN Relay |
+| host, srflx, prflx 조합 (host/host 제외) | STUN/P2P 직접 연결 / STUN/P2P Direct |
+| 확인 불가 | 확인 중 / 미확인 / Checking / Unknown |
+| 프리뷰 비활성 | 꺼짐 / Off |
+
+Host 후보는 Wi-Fi와 유선 LAN을 구별하지 않습니다. TURN ON은 중계 강제가 아니며 ICE 후보 검사는 병렬로 진행될 수 있습니다. QR에 TURN 정보를 포함하려면 별도 체크박스를 선택해야 합니다. TURN 없는 QR은 휴대폰의 이전 TURN 설정을 자동 해제하지 않습니다.
+
+| 전송 방식 | 미디어 경로 | 100 MB 파일의 서버 처리량 |
+|---|---|---|
+| 로컬 직접 | 로컬 네트워크 | 외부 미디어 0 MB |
+| STUN/P2P | 단말 간 직접 | STUN 미디어 0 MB |
+| TURN | 중계 서버 경유 | 수신 100 + 송신 100 = 200 MB |
+
+STUN은 주소 확인용이며 미디어를 중계하지 않습니다. TURN 서버 처리량은 양방향 합계이며 휴대폰 송신량이 두 배가 된다는 뜻은 아닙니다. 2 Mbps 프리뷰 1시간은 약 900 MB 송신, 단일 TURN 서버의 수신·송신 합계 약 1.8 GB입니다(오버헤드 제외, 이론값). 시그널링과 후보 확인 트래픽은 별도이며 과금은 사업자 정책에 따릅니다. TURN 연결 시 프리뷰 품질 자동 제한은 향후 제안이며 현재 구현되지 않았습니다.

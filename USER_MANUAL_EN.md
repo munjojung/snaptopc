@@ -1,6 +1,6 @@
 # SnapToPC User Manual
 
-**R7.6 | December 15, 2026**
+**R7.8.3 | December 15, 2026**
 
 [Launch SnapToPC](https://munjojung.github.io/snaptopc/) · [한국어 매뉴얼](USER_MANUAL_KO.md)
 
@@ -67,6 +67,15 @@ The timer runs on the phone. The countdown is designed as a separate visual over
 
 Do not clear browser site data while files remain in the queue. Browser storage is not a permanent backup.
 
+### Using the app offline (Offline First)
+
+1. Open R7.8.3 online first and allow its cache to initialize. Adding it to the home screen is optional.
+2. Capture on the phone while the PC is off or the network is unavailable; files wait in the queue.
+3. Close and reopen the app in airplane mode to verify offline startup.
+4. Restore internet and PC connectivity, then verify queued transfers and actual PC disk saving.
+
+The service worker also caches external CDN libraries. Offline startup is not guaranteed if initial caching fails or the browser evicts its cache. Do not clear site data.
+
 ## 7. Managing received files on the PC
 
 When automatic saving is enabled and the selected folder is writable, received files are saved there. If automatic saving is disabled, save files manually from the received media list. Existing filenames are protected by adding suffixes such as `_1` and `_2`. This is not content-based duplicate detection.
@@ -80,10 +89,24 @@ TURN can be used when direct connectivity is difficult, including connections ac
 1. Open the external network (TURN) settings on the PC.
 2. Enter a valid TURN Server URL, Username and Credential.
 3. Enable TURN and save/apply the settings.
-4. Scan the newly generated QR code on the phone. No separate TURN entry is required on the phone.
+4. Select **Include external network (TURN) settings in QR**, then scan the newly generated QR code on the phone. No separate TURN entry is required on the phone.
 5. Verify connectivity, capture and transfer.
 
 TURN relays traffic only when selected as the connection path. A reachable server and valid credentials are required; usage charges may apply. Scan a fresh QR code after refreshing the phone page or changing TURN settings.
+
+### Checking the actual connection route
+
+Below the PC preview, **File transfer / control** and **Live preview** show separate routes, refreshed every two seconds.
+
+| Display | Meaning |
+|---|---|
+| Local Direct | Direct host-to-host connection (Wi-Fi or wired, for example) |
+| STUN/P2P Direct | Direct connection without relay |
+| TURN Relay | Traffic is relayed through a TURN server |
+| Checking / Unknown | Route statistics unavailable or connection pending |
+| Off | Preview disabled |
+
+TURN enabled does not force relay. Scanning a QR without TURN does not automatically disable previously saved phone TURN settings. STUN discovers addresses; TURN relays media. A 100 MB file produces about 200 MB of combined ingress and egress on a single TURN server. A 2 Mbps preview for one hour sends about 900 MB, or 1.8 GB combined at the relay (excluding overhead). Turn off the preview when not needed to save traffic. Automatic preview quality limiting is not implemented.
 
 ## 9. Troubleshooting
 
@@ -95,7 +118,9 @@ TURN relays traffic only when selected as the connection path. A reachable serve
 | File missing on PC | Check automatic saving, selected folder and actual disk save status; retry saving |
 | Files remain in phone queue | Restore PC connectivity and check transfer status |
 | Remote network connection fails | Check TURN URL, credentials and server availability; scan a fresh QR |
-| Latest features are missing | Refresh both browsers and verify the R7.6 version label |
+| Latest features are missing | Refresh both browsers and verify the R7.8.3 version label |
+
+If connecting persists or the preview fails, close both pages, reopen online, verify R7.8.3 and check ICE diagnostics in the event log. Do not clear site data.
 
 ## 10. Privacy and ending a session
 
@@ -106,3 +131,5 @@ Before ending a session, stop recording and timers, verify the transfer queue an
 ## 11. Release and verification notes
 
 The user confirmed R7.4 camera switching, capture and saving acceptance tests (6/6 PASS) and successful R7.5 timer capture. Actual device verification of the R7.6 centered countdown and absence of countdown digits in saved photos has not yet been recorded. Current LTE/5G TURN relay measurements and GitHub Pages deployment status also require separate confirmation.
+
+R7.7 fixes bilingual labels; R7.8 adds offline startup; R7.8.1 cleans up incomplete connections; R7.8.2 improves preview recovery; R7.8.3 displays actual connection routes. The user confirmed R7.8.2 acceptance tests (5/5 PASS). Actual R7.8.3 route and offline restart tests have not been recorded.
