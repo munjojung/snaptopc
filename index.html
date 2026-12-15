@@ -502,8 +502,8 @@
       const DEFAULT_TURN_CONFIG = {
         enabled: false,
         urls: "stun:stun.cloudflare.com:3478, turn:turn.cloudflare.com:3478?transport=udp, turns:turn.cloudflare.com:443?transport=tcp",
-        username: "g0d4b37857713e5d7a31ebbb7d3e3f6e49e091a594c7143b5ff509f1c5d631ff",
-        credential: "3616c49ddda5e2d53e25f3676418193d02f8c7a37908f605d5a795d546fb88cf"
+        username: "",
+        credential: ""
       };
 
       function getTurnConfig() {
@@ -537,8 +537,10 @@
         ];
         const cfg = getTurnConfig();
         if (cfg.enabled && cfg.urls.trim()) {
-          const urlList = cfg.urls.split(",").map((u) => u.trim()).filter(Boolean);
-          if (urlList.length > 0) {
+          const allUrls = cfg.urls.split(",").map((u) => u.trim()).filter(Boolean);
+          const urlList = allUrls.filter(u => /^turns?:/i.test(u));
+          for (const url of allUrls.filter(u => /^stuns?:/i.test(u))) if (!servers.some(x => x.urls === url)) servers.push({urls: url});
+          if (urlList.length > 0 && cfg.username.trim() && cfg.credential.trim()) {
             const turnEntry = { urls: urlList.length === 1 ? urlList[0] : urlList };
             if (cfg.username.trim()) turnEntry.username = cfg.username.trim();
             if (cfg.credential.trim()) turnEntry.credential = cfg.credential.trim();
@@ -845,7 +847,7 @@
         }
       });
 
-      updateTurnIndicator();
+      // TURN indicator initialized after translations.
 
       // =========================================================
       // 5. 노트북 / PC (수신 모드) 로직
@@ -1715,8 +1717,8 @@
         const roomInput = document.getElementById("phone-room-input");
         if (prefillRoomCode) {
           roomInput.value = prefillRoomCode.toUpperCase();
-        } else if (!roomInput.value.trim()) {
-          roomInput.value = DEFAULT_PC_ROOM_CODE;
+        } else {
+          try { roomInput.value = localStorage.getItem("snap2pc_last_phone_room") || roomInput.value || DEFAULT_PC_ROOM_CODE; } catch (_) {}
         }
 
         renderPhoneQueue();
@@ -1769,8 +1771,8 @@
       }
 
       function connectPhoneToPc(roomCode, isAutoRetry = false) {
-        const code = roomCode.trim().toUpperCase();
-        if (!code) {
+        const code = normalizeRoomCode(roomCode);
+        if (code.length < 3 || code.length > 12) {
           showToast(tr("enterCode"), "error");
           return;
         }
@@ -1801,17 +1803,27 @@
         });
         phonePeer = peer;
 
-        let connTimeout = setTimeout(() => {
-          if (generation === connectGeneration && !isPhoneConnected) {
-            try { peer.destroy(); } catch (e) {}
-            setPhoneStatus("disconnected");
-            schedulePhoneReconnect(code);
-          }
-        }, 12000);
+        let connTimeout;
+        const fail = (reason) => {
+          if (generation !== connectGeneration || phonePeer !== peer) return;
+          console.warn("SnapToPC connection:", reason);
+          ++connectGeneration;
+          clearTimeout(connTimeout); clearInterval(phoneHeartbeatTimer);
+          isPhoneConnected = false; phoneConn = null; phonePeer = null;
+          rejectPendingAcks(reason);
+          try { peer.destroy(); } catch (_) {}
+          setPhoneStatus("disconnected");
+          schedulePhoneReconnect(code);
+        };
+        connTimeout = setTimeout(() => {
+          if (!isPhoneConnected) fail("connection-timeout");
+        }, 45000);
 
         peer.on("open", () => {
           if (generation !== connectGeneration || phonePeer !== peer) return;
-          const connection = peer.connect("snap2pc-" + code, { reliable: true });
+          let connection;
+          try { connection = peer.connect("snap2pc-" + code, { reliable: true }); } catch (e) { fail(String(e)); return; }
+          if (!connection) { fail("no-data-connection"); return; }
           phoneConn = connection;
 
           connection.on("open", () => {
@@ -1819,6 +1831,7 @@
             clearTimeout(connTimeout);
             clearTimeout(phoneReconnectTimer);
             isPhoneConnected = true;
+            try { localStorage.setItem("snap2pc_last_phone_room", code); } catch (_) {}
             startPhoneHeartbeat(connection, generation);
             setPhoneStatus("connected");
             const devName = document.getElementById("phone-device-name").value.trim() || "Phone";
@@ -1850,39 +1863,11 @@
             }
           });
 
-          phoneConn.on("close", () => {
-            if (generation !== connectGeneration || phoneConn !== connection) return;
-            clearTimeout(connTimeout);
-            clearInterval(phoneHeartbeatTimer);
-            isPhoneConnected = false;
-            setPhoneStatus("disconnected");
-            rejectPendingAcks("connection-closed");
-            if (!isAutoRetry) showToast(tr("laptopDisconnected"), "error");
-            schedulePhoneReconnect(code);
-          });
-
-          phoneConn.on("error", () => {
-            if (generation !== connectGeneration || phoneConn !== connection) return;
-            clearTimeout(connTimeout);
-            clearInterval(phoneHeartbeatTimer);
-            isPhoneConnected = false;
-            setPhoneStatus("disconnected");
-            rejectPendingAcks("connection-error");
-            schedulePhoneReconnect(code);
-          });
+          connection.on("close", () => fail("connection-closed"));
+          connection.on("error", (err) => fail(err?.type || "connection-error"));
         });
-
-        peer.on("error", (err) => {
-          if (generation !== connectGeneration || phonePeer !== peer) return;
-          console.error("Phone Peer error:", err);
-          clearTimeout(connTimeout);
-          clearInterval(phoneHeartbeatTimer);
-          isPhoneConnected = false;
-          setPhoneStatus("disconnected");
-          rejectPendingAcks("peer-error");
-          if (!isAutoRetry) showToast(tr("laptopNotFound"), "error");
-          schedulePhoneReconnect(code);
-        });
+        peer.on("error", (err) => fail(err?.type || "peer-error"));
+        peer.on("disconnected", () => { if (!isPhoneConnected) fail("signaling-disconnected"); });
       }
 
       function schedulePhoneReconnect(code) {
@@ -1895,6 +1880,9 @@
         }, 4000);
       }
 
+      window.addEventListener("online", () => {
+        if (!isPhoneConnected && lastTargetRoomCode && !views.phone.classList.contains("hidden")) schedulePhoneReconnect(lastTargetRoomCode);
+      });
       document.getElementById("btn-phone-connect").addEventListener("click", () => {
         const code = document.getElementById("phone-room-input").value;
         connectPhoneToPc(code);
@@ -2586,6 +2574,7 @@
       });
 
       applyLanguage(currentLang);
+      updateTurnIndicator();
       const params = new URLSearchParams(window.location.search);
       const turnParam = params.get("turn");
       if (turnParam) {
