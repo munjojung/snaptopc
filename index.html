@@ -310,7 +310,7 @@
           <div>
             <label data-i18n="roomCodeLabel" class="block text-[11px] text-slate-400 mb-1">노트북 연결 코드</label>
             <div class="flex gap-1.5">
-              <input id="phone-room-input" type="text" maxlength="12" placeholder="Z9PZT" value="Z9PZT" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase tracking-wider font-bold focus:outline-none focus:border-cyan-500" />
+              <input id="phone-room-input" type="text" maxlength="8" placeholder="Z9PZT" value="Z9PZT" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase tracking-wider font-bold focus:outline-none focus:border-cyan-500" />
               <button id="btn-phone-connect" type="button" data-i18n="connectBtn" class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold whitespace-nowrap transition">
                 연결
               </button>
@@ -451,10 +451,13 @@
       </div>
 
       <div class="flex gap-2">
-        <button id="btn-clear-turn" type="button" class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition" data-i18n="resetBtn">
+        <button id="btn-clear-turn" type="button" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition" data-i18n="resetBtn">
           초기화
         </button>
-        <button id="btn-close-turn" type="button" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition" data-i18n="closeBtn">
+        <button id="btn-fill-default-turn" type="button" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-semibold border border-cyan-500/30 transition" data-i18n="fillDefaultTurnBtn">
+          기본값 채우기
+        </button>
+        <button id="btn-close-turn" type="button" class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition" data-i18n="closeBtn">
           닫기
         </button>
         <button id="btn-save-turn" type="button" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition" data-i18n="saveApplyBtn">
@@ -505,10 +508,10 @@
       // =========================================================
       const TURN_STORAGE_KEY = "snap2pc_turn_config";
       const DEFAULT_TURN_CONFIG = {
-        enabled: false,
-        urls: "",
+        enabled: true,
+        urls: "stun:stun.cloudflare.com:3478, turn:turn.cloudflare.com:3478?transport=udp, turns:turn.cloudflare.com:443?transport=tcp",
         username: "g0d4b37857713e5d7a31ebbb7d3e3f6e49e091a594c7143b5ff509f1c5d631ff",
-        credential: ""
+        credential: "3616c49ddda5e2d53e25f3676418193d02f8c7a37908f605d5a795d546fb88cf"
       };
 
       function getTurnConfig() {
@@ -516,7 +519,10 @@
           const raw = localStorage.getItem(TURN_STORAGE_KEY);
           if (!raw) return { ...DEFAULT_TURN_CONFIG };
           const parsed = JSON.parse(raw);
-          if (!parsed || typeof parsed !== "object") {
+          if (!parsed.urls && !parsed.username && !parsed.credential) {
+            return { ...DEFAULT_TURN_CONFIG };
+          }
+          if (parsed.enabled && !String(parsed.urls || "").trim()) {
             return { ...DEFAULT_TURN_CONFIG };
           }
           return {
@@ -540,7 +546,8 @@
       function getIceServers() {
         const servers = [
           { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" }
+          { urls: "stun:stun1.l.google.com:19302" },
+          { urls: "stun:stun.cloudflare.com:3478" }
         ];
         const cfg = getTurnConfig();
         if (cfg.enabled && cfg.urls.trim()) {
@@ -772,12 +779,6 @@
       }
 
       document.getElementById("btn-home").addEventListener("click", () => {
-        if (isRecording || finalizing) { showToast(currentLang === "ko" ? "촬영 종료 후 이동하세요." : "Stop recording before leaving.", "error"); return; }
-        remoteAllowed = false;
-        if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
-        if (phoneConn) phoneConn.close();
-        if (phonePeer) phonePeer.destroy();
-        if (pcPeer) pcPeer.destroy();
         showView("landing");
       });
 
@@ -817,6 +818,14 @@
           renderPcQrCode(pcRoomCode);
         }
         showToast(tr("turnCleared"), "info");
+      });
+
+      document.getElementById("btn-fill-default-turn").addEventListener("click", () => {
+        document.getElementById("turn-enabled").checked = true;
+        document.getElementById("turn-url").value = DEFAULT_TURN_CONFIG.urls;
+        document.getElementById("turn-username").value = DEFAULT_TURN_CONFIG.username;
+        document.getElementById("turn-credential").value = DEFAULT_TURN_CONFIG.credential;
+        showToast(tr("turnDefaultFilled"), "info");
       });
 
       document.getElementById("btn-save-turn").addEventListener("click", () => {
@@ -1042,53 +1051,40 @@
 
         pcPeer = new Peer("snap2pc-" + pcRoomCode, {
           debug: 1,
-          config: { iceServers: getIceServers() }
+          pingInterval: 5000,
+          config: {
+            iceServers: getIceServers(),
+            iceCandidatePoolSize: 4
+          }
         });
 
         pcPeer.on("open", () => {
           badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300";
-          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span data-i18n="waitingReceive">${tr("waitingReceive")}</span>`;
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span data-i18n="waitingReceive">${tr("waitingReceive")}</span>`;
         });
 
         pcPeer.on("connection", (conn) => {
-          conn.on("open", () => {
-            connectedSenders.set(conn.peer, { conn, deviceName: "", unnamed: true, isRecording: false, lastSeen: Date.now() });
-            renderConnectedDevices();
+          connectedSenders.set(conn.peer, {
+            conn,
+            deviceName: "",
+            clientId: "",
+            unnamed: true,
+            isRecording: false,
+            lastSeen: Date.now()
           });
+          renderConnectedDevices();
 
           conn.on("data", (data) => {
             handlePcIncomingData(conn, data);
           });
 
           conn.on("close", () => {
-            if (connectedSenders.get(conn.peer)?.conn === conn) {
-              connectedSenders.delete(conn.peer);
-            }
-            for (const [sid, t] of incomingTransfers.entries()) {
-              if (t.conn === conn) {
-                incomingTransfers.delete(sid);
-                document.getElementById(`transfer-card-${sid}`)?.remove();
-              }
-            }
-            if (incomingTransfers.size === 0) {
-              document.getElementById("pc-active-transfers")?.classList.add("hidden");
-            }
+            retireConnection(conn);
             renderConnectedDevices();
           });
 
           conn.on("error", () => {
-            if (connectedSenders.get(conn.peer)?.conn === conn) {
-              connectedSenders.delete(conn.peer);
-            }
-            for (const [sid, t] of incomingTransfers.entries()) {
-              if (t.conn === conn) {
-                incomingTransfers.delete(sid);
-                document.getElementById(`transfer-card-${sid}`)?.remove();
-              }
-            }
-            if (incomingTransfers.size === 0) {
-              document.getElementById("pc-active-transfers")?.classList.add("hidden");
-            }
+            retireConnection(conn);
             renderConnectedDevices();
           });
         });
@@ -1096,12 +1092,12 @@
         pcPeer.on("error", (err) => {
           console.error("PC Peer error:", err);
           if (err && err.type === "unavailable-id") {
-            badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300";
-            badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span data-i18n="codeInUse">${tr("codeInUse")}</span>`;
-            showToast(tr("codeInUseDetail" , [pcRoomCode]), "error");
+            badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-500/15 text-red-300";
+            badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-400"></span><span data-i18n="codeInUse">${tr("codeInUse")}</span>`;
+            showToast(tr("codeInUseDetail", [pcRoomCode]), "error");
           } else {
             badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-500/15 text-red-300";
-            badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span><span data-i18n="connError">${tr("connError")}</span>`;
+            badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-400"></span><span data-i18n="connError">${tr("connError")}</span>`;
             showToast(tr("connFailed"), "error");
           }
         });
@@ -1228,17 +1224,14 @@
         const anyRecording = targets.some((s) => s.isRecording);
         const allRecording = targets.length > 0 && targets.every((s) => s.isRecording);
 
-        if (btnStart) btnStart.disabled = !targets.some(s => eligible(s, "startRec"));
-        if (btnStop) btnStop.disabled = !targets.some(s => eligible(s, "stopRec"));
-        if (btnPhoto) btnPhoto.disabled = !targets.some(s => eligible(s, "takePhoto"));
+        if (btnStart) btnStart.disabled = targets.length === 0 || allRecording;
+        if (btnStop) btnStop.disabled = targets.length === 0 || !anyRecording;
+        if (btnPhoto) btnPhoto.disabled = targets.length === 0;
         if (targetLabel) {
           targetLabel.textContent = anyRecording ? tr("remoteRecordingBadge") : "";
         }
       }
 
-      function eligible(s, action) {
-        return !!(s.clientId && s.conn?.open && !s.pendingRemote && (action === "stopRec" ? s.isRecording : s.cameraReady && !s.finalizing && (action === "startRec" ? !s.isRecording : !s.photoBusy)));
-      }
       function sendRemoteCommandToPhone(action) {
         const selectEl = document.getElementById("pc-remote-target");
         if (!selectEl || connectedSenders.size === 0) {
@@ -1254,15 +1247,12 @@
 
         let sentCount = 0;
         targets.forEach((sender) => {
-          if (eligible(sender, action)) {
-            const requestId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-            sender.pendingRemote = requestId;
-            try { sender.conn.send({ type: "remoteCommand", action, requestId }); sentCount++; } catch { sender.pendingRemote = null; }
-            setTimeout(() => { if (sender.pendingRemote === requestId) { sender.pendingRemote = null; showToast(`${sender.deviceName}: ${currentLang === "ko" ? "응답 시간 초과 (실행 여부 미확인)" : "Response timeout (outcome unknown)"}`, "error"); renderRemoteControlPanel(); } }, 30000);
+          if (sender.conn && sender.conn.open) {
+            reply(sender.conn, { type: "remoteCommand", action });
+            sentCount += 1;
           }
         });
 
-        renderRemoteControlPanel();
         if (sentCount > 0) {
           const actionKey = action === "startRec"
             ? "remoteCmdStartSent"
@@ -1275,7 +1265,7 @@
 
       const MAX_TRANSFER_BYTES = 2 * 1024 * 1024 * 1024;
       const MAX_CHUNK_BYTES = 1024 * 1024;
-      const MAX_CHUNKS = 131072;
+      const MAX_CHUNKS = 32768;
       const MAX_ACTIVE_TRANSFERS = 16;
       const STALE_TIMEOUT_MS = 60000;
       const ALLOWED_MIMES = new Set([
@@ -1350,7 +1340,7 @@
           }
           const devName = String(data.deviceName || "Phone").trim() || "Phone";
           const current = connectedSenders.get(conn.peer) || { conn };
-          connectedSenders.set(conn.peer, { ...current, deviceName: devName, clientId: data.clientId, unnamed: false, isRecording: Boolean(data.isRecording), cameraReady: data.cameraReady === true, finalizing: !!data.finalizing, photoBusy: !!data.photoBusy });
+          connectedSenders.set(conn.peer, { ...current, deviceName: devName, clientId: data.clientId, unnamed: false, isRecording: Boolean(data.isRecording) });
           renderConnectedDevices();
           showToast(tr("deviceConnected" , [devName]), "info");
           return;
@@ -1360,27 +1350,20 @@
           const current = connectedSenders.get(conn.peer);
           if (current) {
             current.isRecording = Boolean(data.isRecording);
-            current.cameraReady = data.cameraReady === true;
-            current.finalizing = !!data.finalizing;
-            current.photoBusy = !!data.photoBusy;
             renderConnectedDevices();
           }
           return;
         }
 
         if (data.type === "remoteAck") {
-          if (!registered.pendingRemote || data.requestId !== registered.pendingRemote) return;
-          registered.pendingRemote = null;
-          renderRemoteControlPanel();
-          const senderName = registered.deviceName || tr("unnamed");
-          if (data.status === "ok") showToast(`${senderName}: ${currentLang === "ko" ? "명령 실행 완료" : "Command completed"}`, "success");
+          const senderName = (connectedSenders.get(conn.peer)?.deviceName) || tr("unnamed");
           if (data.status === "error") {
             showToast(tr("remoteCmdDeviceError", [senderName]), "error");
           }
           return;
         }
 
-        if (connectedSenders.get(conn.peer)?.conn !== conn || typeof data.sessionId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(data.sessionId)) return;
+        if (connectedSenders.get(conn.peer)?.conn !== conn || typeof data.sessionId !== "string" || data.sessionId.length > 128) return;
 
         if (data.type === "start") {
           const senderEntry = connectedSenders.get(conn.peer);
@@ -1462,7 +1445,7 @@
         } else if (data.type === "end") {
           const transfer = incomingTransfers.get(data.sessionId);
           if (!transfer || transfer.conn !== conn) return;
-          if (transfer.nextIndex !== transfer.totalChunks || transfer.receivedBytes !== transfer.size) {
+          if (transfer.nextIndex !== transfer.totalChunks) {
             reply(conn, { type: "reject", sessionId: data.sessionId, reason: "incomplete" });
             return;
           }
@@ -1631,13 +1614,6 @@
       let mediaStream = null;
       let mediaRecorder = null;
       let recordedChunks = [];
-      let remoteAllowed = false;
-      let finalizing = false;
-      let cameraBusy = false;
-      let photoBusy = false;
-      let recordingDone = null;
-      let queueAgain = false;
-      const remoteResults = new Map();
       let isRecording = false;
       let recTimerInterval = null;
       let recSeconds = 0;
@@ -1658,7 +1634,9 @@
       const pendingAcks = new Map();
       let connectGeneration = 0;
       let phoneHeartbeatTimer = null;
+      let phoneReconnectTimer = null;
       let lastHeartbeatAck = 0;
+      let lastTargetRoomCode = "";
 
       function setPhoneStatus(state) {
         phoneStatusState = state;
@@ -1678,13 +1656,9 @@
       }
 
       async function startCamera() {
-        if (cameraBusy || isRecording || finalizing) return;
-        cameraBusy = true;
-        notifyPcRecordingState();
         if (mediaStream) {
           mediaStream.getTracks().forEach((t) => t.stop());
         }
-        mediaStream = null;
         try {
           mediaStream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode },
@@ -1696,8 +1670,7 @@
         } catch (err) {
           console.warn("Camera access failed:", err);
           showToast(tr("cameraBlocked"), "error");
-          document.getElementById("phone-camera-placeholder").classList.remove("hidden");
-        } finally { cameraBusy = false; notifyPcRecordingState(); }
+        }
       }
 
       function initPhoneMode(prefillRoomCode = "") {
@@ -1754,28 +1727,28 @@
         clearInterval(phoneHeartbeatTimer);
         lastHeartbeatAck = Date.now();
         phoneHeartbeatTimer = setInterval(() => {
-          if (gen !== connectGeneration || phoneConn !== conn) {
+          if (gen !== connectGeneration || phoneConn !== conn || !conn.open) {
             clearInterval(phoneHeartbeatTimer);
             return;
           }
-          if (!conn.open || Date.now() - lastHeartbeatAck > 30000) {
-            clearInterval(phoneHeartbeatTimer);
+          if (Date.now() - lastHeartbeatAck > 30000) {
             try { conn.close(); } catch (e) {}
             return;
           }
           try { conn.send({ type: "heartbeat" }); } catch (e) {}
-        }, 10000);
+        }, 8000);
       }
 
-      function connectPhoneToPc(roomCode) {
+      function connectPhoneToPc(roomCode, isAutoRetry = false) {
         const code = roomCode.trim().toUpperCase();
         if (!code) {
           showToast(tr("enterCode"), "error");
           return;
         }
+        lastTargetRoomCode = code;
+        clearTimeout(phoneReconnectTimer);
 
         const generation = ++connectGeneration;
-        remoteAllowed = false;
         clearInterval(phoneHeartbeatTimer);
         rejectPendingAcks("reconnecting");
         if (phoneConn) {
@@ -1791,9 +1764,21 @@
 
         const peer = new Peer({
           debug: 1,
-          config: { iceServers: getIceServers() }
+          pingInterval: 5000,
+          config: {
+            iceServers: getIceServers(),
+            iceCandidatePoolSize: 4
+          }
         });
         phonePeer = peer;
+
+        let connTimeout = setTimeout(() => {
+          if (generation === connectGeneration && !isPhoneConnected) {
+            try { peer.destroy(); } catch (e) {}
+            setPhoneStatus("disconnected");
+            schedulePhoneReconnect(code);
+          }
+        }, 12000);
 
         peer.on("open", () => {
           if (generation !== connectGeneration || phonePeer !== peer) return;
@@ -1802,13 +1787,14 @@
 
           connection.on("open", () => {
             if (generation !== connectGeneration || phoneConn !== connection) return;
+            clearTimeout(connTimeout);
+            clearTimeout(phoneReconnectTimer);
             isPhoneConnected = true;
-            remoteAllowed = window.confirm(currentLang === "ko" ? `연결 코드 ${code}: 노트북의 원격 촬영을 허용하시겠습니까?` : `Room ${code}: allow remote camera control?`);
             startPhoneHeartbeat(connection, generation);
             setPhoneStatus("connected");
             const devName = document.getElementById("phone-device-name").value.trim() || "Phone";
             try {
-              phoneConn.send({ type: "hello", clientId: getTransferClientId(), deviceName: devName, isRecording, cameraReady: cameraReady() && remoteAllowed, finalizing, photoBusy });
+              phoneConn.send({ type: "hello", clientId: getTransferClientId(), deviceName: devName, isRecording });
             } catch (e) {}
             showToast(tr("laptopConnected" , [code]), "success");
             flushQueue();
@@ -1819,7 +1805,7 @@
             lastHeartbeatAck = Date.now();
             if (msg.type === "heartbeatAck") return;
             if (msg.type === "remoteCommand") {
-              handlePhoneRemoteCommand(connection, msg.action, msg.requestId);
+              handlePhoneRemoteCommand(connection, msg.action);
               return;
             }
             const p = pendingAcks.get(msg.sessionId);
@@ -1837,31 +1823,47 @@
 
           phoneConn.on("close", () => {
             if (generation !== connectGeneration || phoneConn !== connection) return;
+            clearTimeout(connTimeout);
             clearInterval(phoneHeartbeatTimer);
             isPhoneConnected = false;
             setPhoneStatus("disconnected");
             rejectPendingAcks("connection-closed");
-            showToast(tr("laptopDisconnected"), "error");
+            if (!isAutoRetry) showToast(tr("laptopDisconnected"), "error");
+            schedulePhoneReconnect(code);
           });
 
           phoneConn.on("error", () => {
             if (generation !== connectGeneration || phoneConn !== connection) return;
+            clearTimeout(connTimeout);
             clearInterval(phoneHeartbeatTimer);
             isPhoneConnected = false;
             setPhoneStatus("disconnected");
             rejectPendingAcks("connection-error");
+            schedulePhoneReconnect(code);
           });
         });
 
         peer.on("error", (err) => {
           if (generation !== connectGeneration || phonePeer !== peer) return;
           console.error("Phone Peer error:", err);
+          clearTimeout(connTimeout);
           clearInterval(phoneHeartbeatTimer);
           isPhoneConnected = false;
           setPhoneStatus("disconnected");
           rejectPendingAcks("peer-error");
-          showToast(tr("laptopNotFound"), "error");
+          if (!isAutoRetry) showToast(tr("laptopNotFound"), "error");
+          schedulePhoneReconnect(code);
         });
+      }
+
+      function schedulePhoneReconnect(code) {
+        clearTimeout(phoneReconnectTimer);
+        if (views.phone.classList.contains("hidden") || !code) return;
+        phoneReconnectTimer = setTimeout(() => {
+          if (!isPhoneConnected && !views.phone.classList.contains("hidden")) {
+            connectPhoneToPc(code, true);
+          }
+        }, 4000);
       }
 
       document.getElementById("btn-phone-connect").addEventListener("click", () => {
@@ -1869,11 +1871,10 @@
         connectPhoneToPc(code);
       });
 
-      function cameraReady() { return !cameraBusy && !!mediaStream?.getVideoTracks().some(t => t.readyState === "live"); }
       function notifyPcRecordingState() {
         if (isPhoneConnected && phoneConn && phoneConn.open) {
           try {
-            phoneConn.send({ type: "phoneState", isRecording, cameraReady: cameraReady() && remoteAllowed, finalizing, photoBusy });
+            phoneConn.send({ type: "phoneState", isRecording });
           } catch (e) {}
         }
       }
@@ -1884,7 +1885,7 @@
         const recTimer = document.getElementById("phone-rec-timer");
 
         if (isRecording) return true;
-        if (finalizing || !cameraReady() || typeof MediaRecorder === "undefined") {
+        if (!mediaStream) {
           showToast(tr("cameraNotReady"), "error");
           return false;
         }
@@ -1896,7 +1897,7 @@
         try {
           mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
         } catch (err) {
-          try { mediaRecorder = new MediaRecorder(mediaStream); } catch { showToast(tr("cameraNotReady"), "error"); return false; }
+          mediaRecorder = new MediaRecorder(mediaStream);
         }
 
         mediaRecorder.ondataavailable = (event) => {
@@ -1905,25 +1906,17 @@
           }
         };
 
-        const recorder = mediaRecorder;
-        let finish;
-        recordingDone = new Promise(resolve => { finish = resolve; });
-        recorder.onstop = async () => {
-          finalizing = true;
-          isRecording = false;
-          clearInterval(recTimerInterval);
-          recBadge.classList.add("hidden");
-          btn.innerHTML = `<span data-i18n="startRecBtn">${tr("startRecBtn")}</span>`;
-          notifyPcRecordingState();
-          let ok = false;
-          try {
-            const mime = recorder.mimeType || recordedChunks[0]?.type || "video/webm";
-            const blob = new Blob(recordedChunks, {type:mime});
-            if (blob.size) { await enqueueOrSendVideo(blob, `recording_${Date.now()}${mime.includes("mp4") ? ".mp4" : ".webm"}`); ok = true; }
-          } catch (err) { showToast(String(err.message || err), "error"); }
-          finally { recordedChunks = []; finalizing = false; finish(ok); notifyPcRecordingState(); }
+        mediaRecorder.onstop = async () => {
+          const finalMime = mediaRecorder.mimeType || "video/webm";
+          const ext = finalMime.includes("mp4") ? ".mp4" : ".webm";
+          const blob = new Blob(recordedChunks, { type: finalMime });
+          recordedChunks = [];
+          if (blob.size > 0) {
+            await enqueueOrSendVideo(blob, `recording_${Date.now()}${ext}`);
+          }
         };
-        try { recorder.start(1000); } catch { finish(false); showToast(tr("cameraNotReady"), "error"); return false; }
+
+        mediaRecorder.start(1000);
         isRecording = true;
         recSeconds = 0;
         recTimer.textContent = "00:00";
@@ -1947,7 +1940,6 @@
         const recBadge = document.getElementById("phone-rec-badge");
 
         if (!isRecording) return false;
-        finalizing = true;
         isRecording = false;
         clearInterval(recTimerInterval);
         recBadge.classList.add("hidden");
@@ -1959,7 +1951,6 @@
             mediaRecorder.stop();
           } catch (err) {
             console.warn("MediaRecorder stop error:", err);
-            finalizing = false; isRecording = mediaRecorder.state === "recording"; notifyPcRecordingState(); return false;
           }
         }
 
@@ -1969,12 +1960,11 @@
 
       async function capturePhonePhoto() {
         const videoEl = document.getElementById("phone-preview");
-        if (photoBusy || finalizing || !cameraReady() || !videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+        if (!mediaStream || !videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
           showToast(tr("cameraRetry"), "error");
           return false;
         }
 
-        photoBusy = true; notifyPcRecordingState();
         try {
           const canvas = document.createElement("canvas");
           canvas.width = videoEl.videoWidth;
@@ -2001,35 +1991,26 @@
           console.error("Photo capture error:", err);
           showToast(tr("photoError"), "error");
           return false;
-        } finally { photoBusy = false; notifyPcRecordingState(); }
+        }
       }
 
-      async function handlePhoneRemoteCommand(conn, action, requestId) {
-        if (!remoteAllowed || conn !== phoneConn || !isPhoneConnected || views.phone.classList.contains("hidden") || typeof requestId !== "string" || requestId.length > 100) return;
-        if (remoteResults.has(requestId)) { const result = await remoteResults.get(requestId); reply(conn, result); return; }
-        let finish; remoteResults.set(requestId, new Promise(resolve => { finish = resolve; }));
+      async function handlePhoneRemoteCommand(conn, action) {
         let ok = false;
-        try {
         if (action === "startRec") {
           ok = await startPhoneRecording();
           if (ok) showToast(tr("remoteStartedOnPhone"), "info");
         } else if (action === "stopRec") {
           ok = stopPhoneRecording();
-          if (ok) ok = await recordingDone;
           if (ok) showToast(tr("remoteStoppedOnPhone"), "info");
         } else if (action === "takePhoto") {
           ok = await capturePhonePhoto();
           if (ok) showToast(tr("remotePhotoOnPhone"), "info");
         }
-        } catch (err) { console.error(err); ok = false; }
-        const result = { type: "remoteAck", action, requestId, status: ok ? "ok" : "error" };
-        finish(result); reply(conn, result);
-        if (remoteResults.size > 256) remoteResults.delete(remoteResults.keys().next().value);
+        reply(conn, { type: "remoteAck", action, status: ok ? "ok" : "error" });
       }
 
       // 녹화 시작/종료
       document.getElementById("btn-record").addEventListener("click", () => {
-        if (finalizing) return;
         if (!isRecording) {
           startPhoneRecording();
         } else {
@@ -2060,6 +2041,9 @@
           : ((blob.type || "").includes("mp4") ? ".mp4" : ".webm");
         const localFilename = `${sanitizeFilename(deviceName)}_${formatTimestamp(createdAt)}${ext}`;
 
+        if (document.getElementById("phone-save-local").checked) {
+          triggerDownload(blob, localFilename);
+        }
 
         const item = {
           id: `${createdAt}_${Math.random().toString(36).slice(2, 7)}`,
@@ -2073,7 +2057,6 @@
         };
 
         await addItemToQueue(item);
-        if (document.getElementById("phone-save-local").checked) { try { triggerDownload(blob, localFilename); } catch (err) { console.warn(err); } }
         await renderPhoneQueue();
 
         if (isPhoneConnected && phoneConn && phoneConn.open) {
@@ -2158,9 +2141,7 @@
       }
 
       async function flushQueue() {
-        if (isFlushingQueue) { queueAgain = true; return; }
-        if (!isPhoneConnected || !phoneConn || !phoneConn.open) return;
-        queueAgain = false;
+        if (isFlushingQueue || !isPhoneConnected || !phoneConn || !phoneConn.open) return;
         isFlushingQueue = true;
 
         try {
@@ -2175,7 +2156,7 @@
             const conn = phoneConn;
             const CHUNK_SIZE = 16 * 1024;
             const totalChunks = Math.ceil(item.blob.size / CHUNK_SIZE);
-
+            const buffer = await item.blob.arrayBuffer();
 
             try {
               const startAckP = waitForAck(conn, item.id, "startAck");
@@ -2197,8 +2178,8 @@
                 if (!isPhoneConnected || phoneConn !== conn || !conn.open) throw new Error("connection-lost");
                 await waitForDrain(conn);
                 const start = i * CHUNK_SIZE;
-                const end = Math.min(start + CHUNK_SIZE, item.blob.size);
-                const slice = await item.blob.slice(start, end).arrayBuffer();
+                const end = Math.min(start + CHUNK_SIZE, buffer.byteLength);
+                const slice = buffer.slice(start, end);
 
                 const ackP = waitForAck(conn, item.id, "ack", i);
                 conn.send({
@@ -2230,13 +2211,27 @@
           currentSendingId = null;
           isFlushingQueue = false;
           await renderPhoneQueue();
-          if (queueAgain) { queueAgain = false; flushQueue(); }
         }
       }
 
       // =========================================================
       // 7. URL 파라미터 자동 연결 (?room=Z9PZT 스캔 시 휴대폰 모드 직행)
       // =========================================================
+      const params = new URLSearchParams(window.location.search);
+      const turnParam = params.get("turn");
+      if (turnParam) {
+        const decodedTurn = decodeTurnPayload(turnParam);
+        if (decodedTurn) {
+          saveTurnConfig(decodedTurn);
+          showToast(tr("turnLoadedFromQr"), "info");
+        }
+      }
+
+      const roomParam = params.get("room");
+      if (roomParam) {
+        initPhoneMode(roomParam);
+      }
+
       // =========================================================
       // 8. 다국어(한글/영어) 토글
       // =========================================================
@@ -2245,6 +2240,7 @@
         ko: {
           turnQrNotice: "이 QR에는 TURN 접속 정보가 포함됩니다. 신뢰할 수 있는 대상에게만 공유하고 단기 발급 인증을 사용하세요. 외부 접속은 공개 HTTPS URL을 사용하세요.",
           turnCleared: "외부망(TURN) 설정이 초기화되었습니다.",
+          turnDefaultFilled: "기본 TURN 서버 정보가 채워졌습니다. '저장 및 적용'을 눌러주세요.",
           turnNeedUrl: "TURN 서버 주소를 입력하거나 스위치를 꺼주세요.",
           turnSavedOn: "외부망(TURN) 설정이 적용되었습니다.",
           turnSavedOff: "외부망(TURN)이 비활성화되었습니다.",
@@ -2311,6 +2307,7 @@
           turnCredLabel: "비밀번호 (Credential)",
           turnCredPlaceholder: "발급받은 Credential",
           resetBtn: "초기화",
+          fillDefaultTurnBtn: "기본값 채우기",
           closeBtn: "닫기",
           saveApplyBtn: "저장 및 적용",
           pcPreparing: "준비 중...",
@@ -2367,6 +2364,7 @@
         en: {
           turnQrNotice: "This QR contains TURN credentials. Share only with trusted people and use short-lived credentials. Use a public HTTPS URL for external access.",
           turnCleared: "External (TURN) settings have been reset.",
+          turnDefaultFilled: "Default TURN server info filled. Click 'Save & Apply'.",
           turnNeedUrl: "Please enter a TURN server URL or turn off the switch.",
           turnSavedOn: "External (TURN) settings applied.",
           turnSavedOff: "External (TURN) disabled.",
@@ -2433,6 +2431,7 @@
           turnCredLabel: "Credential",
           turnCredPlaceholder: "Enter issued Credential",
           resetBtn: "Reset",
+          fillDefaultTurnBtn: "Fill Default",
           closeBtn: "Close",
           saveApplyBtn: "Save & Apply",
           pcPreparing: "Preparing...",
@@ -2548,21 +2547,6 @@
       });
 
       applyLanguage(currentLang);
-      const params = new URLSearchParams(window.location.search);
-      const turnParam = params.get("turn");
-      if (turnParam) {
-        const decodedTurn = decodeTurnPayload(turnParam);
-        if (decodedTurn) {
-          saveTurnConfig(decodedTurn);
-          showToast(tr("turnLoadedFromQr"), "info");
-        }
-      }
-
-      const roomParam = params.get("room");
-      if (roomParam) {
-        initPhoneMode(roomParam);
-      }
-
     })();
   </script>
 </body>
