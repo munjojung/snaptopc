@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.1 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.3 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -53,7 +53,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.1</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.3</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -223,6 +223,10 @@
             </label>
           </div>
 
+          <div class="w-full bg-slate-900/70 p-3 rounded-xl border border-slate-800 mb-3 text-left">
+            <p class="text-xs font-semibold text-slate-300 mb-2" data-i18n="folderLabel">사진·동영상 수신 폴더</p>
+            <div class="flex gap-2 items-center"><span id="pc-folder-name" class="flex-1 min-w-0 break-all text-xs text-slate-300"></span><button id="pc-folder-pick" class="bg-indigo-600 rounded-lg px-3 py-2 text-xs text-white" data-i18n="folderPick">폴더 선택</button></div>
+          </div>
           <!-- 접속된 휴대폰 목록 -->
           <div class="w-full text-left mt-2">
             <div class="flex items-center justify-between mb-2">
@@ -1546,7 +1550,7 @@
           showToast(`${transfer.deviceName} · ${isImage ? tr("photoReceived") : tr("videoReceived")} (${finalFilename})`, "success");
 
           if (document.getElementById("pc-auto-save").checked) {
-            triggerDownload(blob, finalFilename);
+            savePcItem(receivedVideos[0]);
           }
 
           reply(conn, { type: "complete", sessionId: data.sessionId });
@@ -1612,6 +1616,59 @@
         });
       }
 
+
+      // R7.2: PC-only directory handle persistence, independent of phone queue.
+      let pcFolder = null, folderBusy = false, folderGeneration = 0, saveTail = Promise.resolve();
+      const DEFAULT_PC_FOLDER = 'C:\\Users\\Quito\\Pictures\\snap2pc';
+      const folderSupported = typeof window.showDirectoryPicker === 'function';
+      function folderDB(mode, action) {
+        return new Promise((resolve,reject) => {
+          const req = indexedDB.open('SnapToPC_PC_Settings',1);
+          req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('settings')) req.result.createObjectStore('settings'); };
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => { const db=req.result; try {
+            const tx=db.transaction('settings',mode); const r=action(tx.objectStore('settings'));
+            tx.oncomplete=()=>{db.close();resolve(r.result);};
+            tx.onabort=tx.onerror=()=>{db.close();reject(tx.error || r.error);};
+          } catch(e){db.close();reject(e);} };
+        });
+      }
+      function refreshFolderUI() {
+        const label = document.getElementById('pc-folder-name');
+        label.textContent = pcFolder ? pcFolder.name : DEFAULT_PC_FOLDER;
+        label.title = label.textContent;
+        document.getElementById('pc-folder-pick').disabled = !folderSupported || folderBusy;
+      }
+      async function changeFolder() {
+        if(folderBusy || !folderSupported)return;
+        folderBusy=true; folderGeneration++;
+        try {
+          const h=await window.showDirectoryPicker({id:'snap2pc-destination',startIn:pcFolder || 'pictures',mode:'readwrite'});
+          pcFolder=h;
+          await folderDB('readwrite',s=>s.put(h,'directory'));
+        } catch(e){if(e.name!=='AbortError')showToast(String(e.message||e),'error');}
+        finally{folderBusy=false;refreshFolderUI();}
+      }
+      document.getElementById('pc-folder-pick').onclick=changeFolder;
+      function savePcItem(item) {
+        if(item.saving)return item.saving;
+        const folder=pcFolder;
+        item.saveState='saving';
+        const job=saveTail.then(async()=>{
+          if(!folder){if(!folderSupported){triggerDownload(item.blob,item.filename);item.saveState='download';return;}throw Error(tr('folderSelectRequired'));}
+          if(await folder.queryPermission({mode:'readwrite'})!=='granted')throw Error(tr('folderSelectRequired'));
+          const dot=item.filename.lastIndexOf('.'); const base=item.filename.slice(0,dot),ext=item.filename.slice(dot);
+          let name=item.filename, n=0;
+          while(true){try{await folder.getFileHandle(name);name=base+'_'+(++n)+ext;}catch(e){if(e.name==='NotFoundError')break;if(e.name==='TypeMismatchError'){name=base+'_'+(++n)+ext;continue;}throw e;}}
+          const h=await folder.getFileHandle(name,{create:true}); const w=await h.createWritable();
+          try{await w.write(item.blob);await w.close();}catch(e){try{await w.abort();}catch(_){}throw e;}
+          if((await h.getFile()).size!==item.blob.size)throw Error('File size mismatch');
+          item.savedName=name;item.saveState='saved';
+        });
+        item.saving=job.catch(e=>{item.saveState='failed';showToast(String(e.message||e),'error');}).finally(()=>{item.saving=null;renderPcVideos();});
+        saveTail=item.saving.catch(()=>{});return item.saving;
+      }
+
       function renderPcVideos() {
         const listEl = document.getElementById("pc-video-list");
         const btnAll = document.getElementById("btn-pc-download-all");
@@ -1645,6 +1702,7 @@
                 </div>
                 <p class="text-xs font-medium text-slate-200 truncate" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</p>
                 <p class="text-[11px] text-slate-400">${formatBytes(item.size)}</p>
+                <p class="text-[11px] text-cyan-300">${item.saveState ? escapeHtml(tr("saveState_"+item.saveState)) : ""} ${escapeHtml(item.savedName || "")}</p>
               </div>
               <button type="button" class="btn-dl-one w-full py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white text-xs font-semibold transition" data-i18n="save">
                 ${tr("save")}
@@ -1652,7 +1710,7 @@
             </div>
           `;
           card.querySelector(".btn-dl-one").addEventListener("click", () => {
-            triggerDownload(item.blob, item.filename);
+            savePcItem(item);
           });
           listEl.appendChild(card);
         });
@@ -1663,7 +1721,7 @@
           ? receivedVideos
           : receivedVideos.filter((v) => v.deviceName === currentFilter);
         target.forEach((item, idx) => {
-          setTimeout(() => triggerDownload(item.blob, item.filename), idx * 350);
+          setTimeout(() => savePcItem(item), idx * 350);
         });
       });
 
@@ -2432,6 +2490,19 @@
           detectIpBtn: "IP 자동 감지",
           resetUrlBtn: "현재 주소로 초기화",
           autoSaveLabel: "수신 완료 시 자동 저장",
+          folderLabel: "사진·동영상 수신 폴더",
+          folderPick: "폴더 선택",
+
+
+
+
+
+          folderSelectRequired: "폴더 선택 후 다시 저장하세요.",
+          saveState_saving: "저장 중",
+          saveState_saved: "디스크 저장 완료",
+          saveState_failed: "저장 실패 · 다시 저장 가능",
+          saveState_download: "다운로드 요청 완료",
+
           connectedDevices: "연결된 기기",
           receivedMediaTitle: "수신된 미디어 목록",
           receivedMediaDesc: "기기별로 필터링하거나 일괄 다운로드할 수 있습니다.",
@@ -2557,6 +2628,19 @@
           detectIpBtn: "Auto-detect IP",
           resetUrlBtn: "Reset URL",
           autoSaveLabel: "Auto-save on completion",
+          folderLabel: "Photo/video destination",
+          folderPick: "Choose folder",
+
+
+
+
+
+          folderSelectRequired: "Choose a folder and retry saving.",
+          saveState_saving: "Saving",
+          saveState_saved: "Saved to disk",
+          saveState_failed: "Save failed · retry",
+          saveState_download: "Download requested",
+
           connectedDevices: "Connected Devices",
           receivedMediaTitle: "Received Media",
           receivedMediaDesc: "Filter by device or download all files at once.",
@@ -2637,6 +2721,7 @@
         if (typeof setPhoneStatus === "function") {
           setPhoneStatus(phoneStatusState);
         }
+        refreshFolderUI();
         renderFilterTabs();
         renderRemoteControlPanel();
         updateQrTurnStatusUI();
@@ -2713,6 +2798,8 @@
 
 
     })();
+      if(folderSupported) { const gen=folderGeneration; folderDB('readonly',s=>s.get('directory')).then(h=>{if(gen===folderGeneration){pcFolder=h||null;refreshFolderUI();}}).catch(()=>refreshFolderUI()); }
+      refreshFolderUI();
   </script>
 </body>
 </html>
