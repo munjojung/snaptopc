@@ -376,7 +376,7 @@
           <div class="flex items-center justify-between bg-slate-900/70 px-3.5 py-2.5 rounded-xl border border-slate-800">
             <div>
               <p data-i18n="saveLocalLabel" class="text-xs font-medium text-slate-200">내 기기에도 저장</p>
-              <p data-i18n="saveLocalDesc" class="text-[11px] text-slate-400">촬영/선택한 영상을 휴대폰 다운로드 폴더에도 보관합니다.</p>
+              <p data-i18n="saveLocalDesc" class="text-[11px] text-slate-400">휴대폰에서 직접 촬영/선택한 파일만 다운로드합니다. PC 원격 촬영은 자동 전송만 합니다.</p>
             </div>
             <label class="relative inline-flex items-center cursor-pointer">
               <input type="checkbox" id="phone-save-local" class="sr-only peer" checked />
@@ -1919,7 +1919,7 @@
         }
       }
 
-      async function startPhoneRecording() {
+      async function startPhoneRecording(remote = false) {
         const btn = document.getElementById("btn-record");
         const recBadge = document.getElementById("phone-rec-badge");
         const recTimer = document.getElementById("phone-rec-timer");
@@ -1947,6 +1947,8 @@
         };
 
         const recorder = mediaRecorder;
+        let remoteCapture = remote;
+        recorder.markRemoteCapture = () => { remoteCapture = true; };
         stopPromise = new Promise(resolve => {
         recorder.onstop = async () => {
           finalizing = true;
@@ -1961,12 +1963,13 @@
           const blob = new Blob(recordedChunks, { type: finalMime });
 
           if (blob.size > 0) {
-            await enqueueOrSendVideo(blob, `recording_${Date.now()}${ext}`);
+            await enqueueOrSendVideo(blob, `recording_${Date.now()}${ext}`, remoteCapture);
             ok = true;
           }
           } catch(e) { showToast(String(e), "error"); } finally {
             finalizing = false; btn.disabled = false;
-            btn.innerHTML = `<span data-i18n="startRecBtn">${tr("startRecBtn")}</span>`;
+            btn.className = "w-full min-w-0 py-3.5 px-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-red-600/20 transition flex items-center justify-center gap-1.5 whitespace-nowrap";
+            btn.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-white shrink-0"></span><span data-i18n="startRecBtn">${tr("startRecBtn")}</span>`;
             notifyPcRecordingState(); resolve(ok);
           }
         }; });
@@ -1990,7 +1993,7 @@
         return true;
       }
 
-      function stopPhoneRecording() {
+      function stopPhoneRecording(remote = false) {
         const btn = document.getElementById("btn-record");
         const recBadge = document.getElementById("phone-rec-badge");
 
@@ -2005,6 +2008,7 @@
 
         if (mediaRecorder && mediaRecorder.state !== "inactive") {
           try {
+            if (remote) mediaRecorder.markRemoteCapture?.();
             mediaRecorder.stop();
           } catch (err) {
             finalizing = false; btn.disabled = false; notifyPcRecordingState();
@@ -2016,7 +2020,7 @@
         return stopPromise;
       }
 
-      async function capturePhonePhoto() {
+      async function capturePhonePhoto(remote = false) {
         const videoEl = document.getElementById("phone-preview");
         if (!mediaStream || !videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
           showToast(tr("cameraRetry"), "error");
@@ -2043,7 +2047,7 @@
             return false;
           }
 
-          await enqueueOrSendVideo(blob, `photo_${Date.now()}.jpg`);
+          await enqueueOrSendVideo(blob, `photo_${Date.now()}.jpg`, remote);
           return true;
         } catch (err) {
           console.error("Photo capture error:", err);
@@ -2063,9 +2067,9 @@
           if (action === "startRec" || action === "takePhoto") {
             if (!mediaStream || cameraBusy || finalizing) throw new Error(tr("cameraNotReady"));
           }
-          if (action === "startRec") ok = await startPhoneRecording();
-          else if (action === "stopRec") ok = await stopPhoneRecording();
-          else if (action === "takePhoto") ok = await capturePhonePhoto();
+          if (action === "startRec") ok = await startPhoneRecording(true);
+          else if (action === "stopRec") ok = await stopPhoneRecording(true);
+          else if (action === "takePhoto") ok = await capturePhonePhoto(true);
         } catch(e) { showToast(String(e), "error"); }
         finally { remoteBusy = false; reply(conn, {type:"remoteAck", action, requestId, status:ok?"ok":"error", isRecording}); }
       }
@@ -2094,7 +2098,7 @@
         e.target.value = "";
       });
 
-      async function enqueueOrSendVideo(blob, originalName) {
+      async function enqueueOrSendVideo(blob, originalName, remote = false) {
         const deviceName = document.getElementById("phone-device-name").value.trim() || "Phone";
         const createdAt = Date.now();
         const isImage = (blob.type || "").startsWith("image/");
@@ -2102,10 +2106,6 @@
           ? ((blob.type || "").includes("png") ? ".png" : (blob.type || "").includes("webp") ? ".webp" : ".jpg")
           : ((blob.type || "").includes("mp4") ? ".mp4" : ".webm");
         const localFilename = `${sanitizeFilename(deviceName)}_${formatTimestamp(createdAt)}${ext}`;
-
-        if (document.getElementById("phone-save-local").checked) {
-          triggerDownload(blob, localFilename);
-        }
 
         const item = {
           id: `${createdAt}_${Math.random().toString(36).slice(2, 7)}`,
@@ -2120,6 +2120,11 @@
 
         await addItemToQueue(item);
         await renderPhoneQueue();
+
+        // Remote capture must never invoke a phone browser download dialog.
+        if (!remote && document.getElementById("phone-save-local").checked) {
+          try { triggerDownload(blob, localFilename); } catch (err) { console.warn("Local download failed", err); }
+        }
 
         if (isPhoneConnected && phoneConn && phoneConn.open) {
           flushQueue();
@@ -2393,7 +2398,7 @@
           takePhotoBtn: "사진 찍기",
           galleryBtn: "갤러리 선택",
           saveLocalLabel: "내 기기에도 저장",
-          saveLocalDesc: "촬영/선택한 영상을 휴대폰 다운로드 폴더에도 보관합니다.",
+          saveLocalDesc: "휴대폰에서 직접 촬영/선택한 파일만 다운로드합니다. PC 원격 촬영은 자동 전송만 합니다.",
           queueTitle: "전송 대기열 (오프라인 임시 저장)",
           queueDesc: "미연결 시 이곳에 저장되며, 연결되면 자동 전송됩니다.",
           sendNowBtn: "지금 전송",
@@ -2517,7 +2522,7 @@
           takePhotoBtn: "Take Photo",
           galleryBtn: "Gallery",
           saveLocalLabel: "Save to my device",
-          saveLocalDesc: "Also save a copy to your phone's Downloads folder.",
+          saveLocalDesc: "Download a copy only for local capture or selection. PC remote capture only transfers automatically.",
           queueTitle: "Transfer Queue (Offline Cache)",
           queueDesc: "Items are stored here when offline and sent automatically once connected.",
           sendNowBtn: "Send Now",
