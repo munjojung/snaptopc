@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>SnapToPC R7.4 - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <title>SnapToPC R7.5 - 다중 스마트폰 영상/사진 P2P 수집기</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
@@ -53,7 +53,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.4</h1>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC R7.5</h1>
           <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
         </div>
       </div>
@@ -269,7 +269,7 @@
                 </svg>
                 <span data-i18n="takePhotoBtn">사진 찍기</span>
               </button>
-            </div>
+            </div><div class="flex gap-2 mt-2"><button id="timer-pc" class="flex-1 bg-teal-700 rounded-lg p-3 text-xs font-bold disabled:opacity-40" data-i18n="timerPhoto">5초 뒤 사진 찍기</button><button id="cancel-pc" class="hidden bg-slate-700 rounded-lg p-3 text-xs" data-i18n="timerCancel">취소</button><span id="count-pc" role="status" class="text-2xl font-bold text-amber-300"></span></div>
           </div>
         </div>
 
@@ -387,6 +387,7 @@
             </label>
           </div>
 
+<div class="flex gap-2 mt-2"><button id="timer-phone" class="flex-1 bg-teal-700 rounded-lg p-3 text-xs font-bold disabled:opacity-40" data-i18n="timerPhoto">5초 뒤 사진 찍기</button><button id="cancel-phone" class="hidden bg-slate-700 rounded-lg p-3 text-xs" data-i18n="timerCancel">취소</button><span id="count-phone" role="status" class="text-2xl font-bold text-amber-300"></span></div>
           <!-- 휴대폰 수동 저장 -->
           <div class="flex items-center justify-between bg-slate-900/70 px-3.5 py-2.5 rounded-xl border border-slate-800">
             <div>
@@ -802,7 +803,7 @@
       }
 
       document.getElementById("btn-home").addEventListener("click", () => {
-        if (isRecording || finalizing || cameraBusy || remoteBusy || isFlushingQueue) { showToast("작업 중 / Busy", "error"); return; }
+        if (isRecording || finalizing || cameraBusy || remoteBusy || photoTimer || isFlushingQueue) { showToast("작업 중 / Busy", "error"); return; }
         ++connectGeneration; clearTimeout(phoneReconnectTimer); clearInterval(phoneHeartbeatTimer);
         isPhoneConnected = false; rejectPendingAcks("home");
         phonePeer?.destroy(); phonePeer = null; phoneConn = null;
@@ -1300,9 +1301,10 @@
 
         let sentCount = 0;
         targets.forEach((sender) => {
-          if (sender.conn && sender.conn.open && !sender.pending && sender.clientId && (action === "takePhoto" || (action === "switchCamera" && !sender.isRecording) || (action === "startRec" ? !sender.isRecording : sender.isRecording))) {
+          if (sender.conn && sender.conn.open && !sender.pending && sender.clientId && (action === "takePhoto" || (action === "timedPhoto" && !sender.isRecording) || (action === "switchCamera" && !sender.isRecording) || (action === "startRec" ? !sender.isRecording : action === "stopRec" && sender.isRecording))) {
             const requestId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
             sender.pending = requestId;
+            if(action==="timedPhoto"){sender.timerId=requestId;sender.timerSeconds=5;}
             reply(sender.conn, { type: "remoteCommand", action, requestId });
             setTimeout(() => { if (sender.pending === requestId) { sender.pending = null; renderConnectedDevices(); showToast("Remote command timeout / 원격 응답 시간 초과", "error"); } }, 30000);
             
@@ -1415,6 +1417,7 @@
           return;
         }
 
+        if(data.type==="photoTimerState"){const sender=connectedSenders.get(conn.peer);if(sender?.pending===data.requestId && sender.timerId===data.requestId){sender.timerSeconds=Math.max(0,Math.min(5,Number(data.seconds)||0));pcTimerUI();}return;}
         if (data.type === "remoteAck") {
           const sender = connectedSenders.get(conn.peer);
           if (!sender || !sender.pending || sender.pending !== data.requestId) return;
@@ -1866,7 +1869,7 @@
           showToast(tr("cannotSwitchWhileRec"), "error");
           return;
         }
-        if (!cameraBusy && !finalizing && !remoteBusy) startCamera(facingMode === "environment" ? "user" : "environment");
+        if (!cameraBusy && !finalizing && !remoteBusy && !photoTimer) startCamera(facingMode === "environment" ? "user" : "environment");
       });
 
       document.getElementById("phone-device-name").addEventListener("change", (e) => {
@@ -2182,9 +2185,36 @@
       }
 
       let remoteBusy = false;
+      let photoTimer = null;
+      function timerUI() {
+        const n = photoTimer ? Math.max(0,Math.ceil((photoTimer.end-Date.now())/1000)) : 0;
+        document.getElementById('count-phone').textContent = photoTimer ? String(n) : '';
+        document.getElementById('timer-phone').disabled = !!photoTimer;
+        document.getElementById('cancel-phone').classList.toggle('hidden',!photoTimer);
+        if(photoTimer?.conn) reply(photoTimer.conn,{type:'photoTimerState',requestId:photoTimer.id,seconds:n});
+      }
+      function cancelPhotoTimer() { if(photoTimer) photoTimer.finish(false); }
+      function timedPhoto(conn=null,id=null) {
+        if(photoTimer || cameraBusy || finalizing || isRecording || !mediaStream?.getVideoTracks().some(t=>t.readyState==='live')) return Promise.resolve(false);
+        return new Promise(resolve=>{
+          const t={conn,id,end:Date.now()+5000}; photoTimer=t;
+          t.finish=(ok)=>{if(photoTimer!==t)return;clearInterval(t.interval);photoTimer=null;timerUI();resolve(ok);};
+          t.interval=setInterval(()=>{
+            if(views.phone.classList.contains('hidden') || (conn && (conn!==phoneConn || !conn.open)) || cameraBusy || finalizing || isRecording || !mediaStream?.getVideoTracks().some(v=>v.readyState==='live')) {t.finish(false);return;}
+            if(Date.now()>=t.end){clearInterval(t.interval);photoTimer=null;timerUI();capturePhonePhoto(!!conn).then(resolve,()=>resolve(false));} else timerUI();
+          },100); timerUI();
+        });
+      }
+      document.getElementById('timer-phone').addEventListener('click',()=>{if(!remoteBusy)timedPhoto();});
+      document.getElementById('cancel-phone').addEventListener('click',cancelPhotoTimer);
+      document.getElementById('timer-pc').addEventListener('click',()=>sendRemoteCommandToPhone('timedPhoto'));
+      document.getElementById('cancel-pc').addEventListener('click',()=>{for(const sender of connectedSenders.values())if(sender.timerId && sender.pending===sender.timerId)reply(sender.conn,{type:'remoteCommand',action:'cancelTimer',requestId:sender.timerId});});
+      function pcTimerUI(){const active=[...connectedSenders.values()].filter(s=>s.pending && s.pending===s.timerId);document.getElementById('count-pc').textContent=active.length?String(Math.max(...active.map(s=>s.timerSeconds??5))):'';document.getElementById('cancel-pc').classList.toggle('hidden',!active.length);document.getElementById('timer-pc').disabled=!!active.length || ![...connectedSenders.values()].some(s=>s.conn.open&&s.clientId&&!s.pending&&!s.isRecording);}
+      setInterval(pcTimerUI,250);
       async function handlePhoneRemoteCommand(conn, action, requestId) {
         let ok = false;
-        if (remoteBusy || conn !== phoneConn || views.phone.classList.contains("hidden")) {
+        if(action==='cancelTimer'){if(photoTimer?.conn===conn && photoTimer.id===requestId)cancelPhotoTimer();return;}
+        if (photoTimer || remoteBusy || conn !== phoneConn || views.phone.classList.contains("hidden")) {
           reply(conn, {type:"remoteAck", action, requestId, status:"error", isRecording}); return;
         }
         remoteBusy = true;
@@ -2195,6 +2225,7 @@
           if (action === "startRec") ok = await startPhoneRecording(true);
           else if (action === "stopRec") ok = await stopPhoneRecording(true);
           else if (action === "takePhoto") ok = await capturePhonePhoto(true);
+          else if (action === "timedPhoto") ok = await timedPhoto(conn,requestId);
           else if (action === "switchCamera" && !isRecording && !finalizing && !cameraBusy) { ok = await startCamera(facingMode === "environment" ? "user" : "environment"); }
         } catch(e) { showToast(String(e), "error"); }
         finally { remoteBusy = false; reply(conn, {type:"remoteAck", action, requestId, status:ok?"ok":"error", isRecording}); }
@@ -2202,7 +2233,7 @@
 
       // 녹화 시작/종료
       document.getElementById("btn-record").addEventListener("click", () => {
-        if (finalizing || remoteBusy) return;
+        if (finalizing || remoteBusy || photoTimer) return;
         if (!isRecording) {
           startPhoneRecording();
         } else {
@@ -2212,7 +2243,7 @@
 
       // 사진 촬영 (현재 카메라 프리뷰 프레임을 JPEG로 캡처)
       document.getElementById("btn-capture-photo").addEventListener("click", () => {
-        capturePhonePhoto();
+        if(!photoTimer && !remoteBusy) capturePhonePhoto();
       });
 
       // 갤러리 파일 선택
@@ -2537,6 +2568,7 @@
           roomCodeLabel: "노트북 연결 코드",
           connectBtn: "연결",
           startRecBtn: "촬영 시작",
+          timerPhoto: "5초 뒤 사진 찍기", timerCancel: "취소",
           takePhotoBtn: "사진 찍기",
           galleryBtn: "갤러리 선택",
           saveLatest: "최근 파일 저장",
@@ -2675,6 +2707,7 @@
           roomCodeLabel: "Laptop Code",
           connectBtn: "Connect",
           startRecBtn: "Record",
+          timerPhoto: "Photo in 5 seconds", timerCancel: "Cancel",
           takePhotoBtn: "Take Photo",
           galleryBtn: "Gallery",
           saveLatest: "Save latest file",
