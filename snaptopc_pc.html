@@ -1,0 +1,2514 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>SnapToPC - 다중 스마트폰 영상/사진 P2P 수집기</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PeerJS (WebRTC P2P 시그널링 및 데이터 채널) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- QRCode.js (PC 연결 코드 QR 생성) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Google Fonts: Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-card {
+      background: rgba(30, 41, 59, 0.72);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .pulse-ring {
+      animation: pulseRing 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      70% { transform: scale(1.25); opacity: 0; }
+      100% { transform: scale(1.25); opacity: 0; }
+    }
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
+
+  <!-- 상단 네비게이션 -->
+  <header class="w-full border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5 cursor-pointer" id="btn-home">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight text-white leading-none">SnapToPC</h1>
+          <p data-i18n="appSubtitle" class="text-[11px] text-slate-400 mt-0.5">P2P 다중 영상 전송기</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="btn-turn-settings" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-1.5">
+          <span id="turn-indicator-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span data-i18n="turnBtn">외부망(TURN)</span>
+        </button>
+        <button id="btn-install-guide" type="button" data-i18n="pwaBtn" class="hidden sm:inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          앱으로 설치 안내
+        </button>
+        <button id="btn-lang-toggle" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 font-bold transition" title="한글 / English 전환">
+          EN
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 알림 토스트 컨테이너 -->
+  <div id="toast-container" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-80 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- 메인 컨테이너 -->
+  <main class="flex-1 max-w-5xl w-full mx-auto px-4 py-6 flex flex-col">
+
+    <!-- 1. 초기 모드 선택 화면 -->
+    <section id="view-landing" class="my-auto py-6">
+      <div class="text-center max-w-xl mx-auto mb-8">
+        <span data-i18n="heroBadge" class="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 mb-3">
+          별도 서버 저장 없음 · WebRTC 직접 전송
+        </span>
+        <h2 data-i18n="heroTitle" class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mb-3">
+          어떤 기기에서 사용하시나요?
+        </h2>
+        <p data-i18n="heroDesc" class="text-sm text-slate-400 leading-relaxed">
+          여러 대의 휴대폰에서 촬영한 영상을 한 대의 노트북으로 모으고, 오프라인 시에는 휴대폰에 안전하게 임시 저장합니다.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl mx-auto">
+        <!-- 노트북(수신) 선택 카드 -->
+        <button id="btn-mode-pc" type="button" class="glass-card rounded-2xl p-6 text-left hover:border-indigo-500/60 hover:bg-slate-800/80 transition group flex flex-col justify-between">
+          <div>
+            <div class="w-12 h-12 rounded-2xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <h3 data-i18n="pcCardTitle" class="text-lg font-bold text-white mb-1.5">노트북 / PC (받기)</h3>
+            <p data-i18n="pcCardDesc" class="text-xs text-slate-400 leading-relaxed">
+              연결 코드와 QR을 생성하고 여러 휴대폰에서 보내는 영상을 기기별로 구분해 저장하며 원격 촬영을 제어합니다.
+            </p>
+          </div>
+          <div class="mt-5 flex items-center text-xs font-semibold text-indigo-400 group-hover:translate-x-1 transition">
+            <span data-i18n="pcCardCta">수신 대기실 열기</span>
+            <svg class="w-4 h-4 ml-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </div>
+        </button>
+
+        <!-- 휴대폰(송신) 선택 카드 -->
+        <button id="btn-mode-phone" type="button" class="glass-card rounded-2xl p-6 text-left hover:border-cyan-500/60 hover:bg-slate-800/80 transition group flex flex-col justify-between">
+          <div>
+            <div class="w-12 h-12 rounded-2xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center mb-4 group-hover:scale-105 transition">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <h3 data-i18n="phoneCardTitle" class="text-lg font-bold text-white mb-1.5">휴대폰 (촬영 및 전송)</h3>
+            <p data-i18n="phoneCardDesc" class="text-xs text-slate-400 leading-relaxed">
+              노트북에 연결해 영상을 촬영·전송합니다. 연결이 끊겨도 대기열에 자동 저장됩니다.
+            </p>
+          </div>
+          <div class="mt-5 flex items-center text-xs font-semibold text-cyan-400 group-hover:translate-x-1 transition">
+            <span data-i18n="phoneCardCta">카메라 및 전송 시작</span>
+            <svg class="w-4 h-4 ml-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- 2. 노트북 / PC (수신 모드) 화면 -->
+    <section id="view-pc" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- 좌측: 연결 코드 & QR & 접속 기기 -->
+        <div class="glass-card rounded-2xl p-5 flex flex-col items-center text-center">
+          <div class="w-full flex items-center justify-between mb-3">
+            <span data-i18n="connStatus" class="text-xs font-semibold text-slate-400">연결 상태</span>
+            <span id="pc-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300" data-i18n="pcPreparing">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span> 준비 중...
+            </span>
+          </div>
+
+          <p data-i18n="pcCodePrompt" class="text-xs text-slate-400 mb-1">휴대폰에서 아래 코드를 입력하세요</p>
+          <div id="pc-room-code" class="text-3xl font-extrabold tracking-widest text-indigo-400 bg-slate-900/90 px-5 py-2.5 rounded-xl border border-slate-700/80 mb-2 select-all">
+            Z9PZT
+          </div>
+
+          <!-- 내 PC 연결 코드 변경/복원 컨트롤 -->
+          <div class="w-full mb-3">
+            <div class="flex items-center justify-center gap-2">
+              <button id="btn-edit-pc-code" type="button" data-i18n="editCodeBtn" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+                코드 변경
+              </button>
+              <button id="btn-reset-default-code" type="button" data-i18n="resetCodeBtn" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 transition">
+                Z9PZT 복원
+              </button>
+            </div>
+            <div id="pc-code-editor" class="hidden mt-2 flex items-center gap-1.5">
+              <input id="pc-custom-code-input" type="text" maxlength="12" placeholder="예: Z9PZT" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-bold uppercase tracking-wider text-white focus:outline-none focus:border-indigo-500" />
+              <button id="btn-random-pc-code" type="button" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold whitespace-nowrap">
+                랜덤
+              </button>
+              <button id="btn-apply-pc-code" type="button" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold whitespace-nowrap">
+                적용
+              </button>
+            </div>
+          </div>
+
+          <!-- QR 코드 영역 -->
+          <div class="bg-white p-3 rounded-xl shadow-inner mb-3">
+            <div id="pc-qrcode" class="w-36 h-36 flex items-center justify-center"></div>
+          </div>
+
+          <!-- QR 접속용 주소(호스트/URL) 지정 -->
+          <div class="w-full text-left bg-slate-900/70 p-3 rounded-xl border border-slate-800 mb-3">
+            <div class="flex items-center justify-between mb-1">
+              <label for="pc-qr-base-url" data-i18n="qrUrlLabel" class="text-[11px] font-semibold text-slate-300">QR 접속용 주소 (호스트/URL)</label>
+              <div class="flex items-center gap-2">
+                <button id="btn-detect-local-ip" type="button" data-i18n="detectIpBtn" class="text-[10px] text-cyan-400 hover:text-cyan-300 font-medium">
+                  IP 자동 감지
+                </button>
+                <button id="btn-reset-qr-url" type="button" data-i18n="resetUrlBtn" class="text-[10px] text-indigo-400 hover:text-indigo-300 font-medium">
+                  현재 주소로 초기화
+                </button>
+              </div>
+            </div>
+            <input
+              id="pc-qr-base-url"
+              type="text"
+              placeholder="예: http://192.168.0.15:5500/index.html"
+              class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+            />
+            <p id="pc-qr-url-preview" class="text-[10px] text-slate-400 mt-1 break-all leading-snug"></p>
+            <p id="pc-qr-localhost-warn" class="hidden text-[10px] text-amber-400 mt-1 leading-snug">
+              ※ 현재 주소가 localhost/127.0.0.1이므로 같은 Wi-Fi의 PC 사설 IP(예: 192.168.x.x)를 입력하거나 'IP 자동 감지'를 눌러야 휴대폰에서 열립니다.
+            </p>
+            <div class="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                <input id="pc-qr-include-turn" type="checkbox" class="rounded bg-slate-950 border-slate-700 text-indigo-500 focus:ring-0" />
+                <span>QR에 외부망(TURN) 설정 포함</span>
+              </label>
+              <span id="pc-qr-turn-badge" class="text-[10px] text-slate-500">TURN 미설정</span>
+            </div>
+            <p id="pc-qr-turn-warn" class="hidden text-[10px] text-amber-300/90 mt-1 leading-snug"></p>
+          </div>
+
+          <!-- 자동 저장 토글 -->
+          <div class="w-full flex items-center justify-between bg-slate-900/70 px-3.5 py-2.5 rounded-xl border border-slate-800 mb-3">
+            <span data-i18n="autoSaveLabel" class="text-xs text-slate-300 font-medium">수신 완료 시 자동 저장</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="pc-auto-save" class="sr-only peer" checked />
+              <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+            </label>
+          </div>
+
+          <!-- 접속된 휴대폰 목록 -->
+          <div class="w-full text-left mt-2">
+            <div class="flex items-center justify-between mb-2">
+              <span data-i18n="connectedDevices" class="text-xs font-semibold text-slate-300">연결된 기기</span>
+              <span id="pc-device-count" class="text-xs text-indigo-400 font-bold" data-i18n="zeroDevices">0대</span>
+            </div>
+            <div id="pc-connected-devices" class="space-y-1.5 max-h-36 overflow-y-auto text-xs">
+              <p class="text-slate-500 text-center py-2" data-i18n="noDevices">아직 연결된 휴대폰이 없습니다.</p>
+            </div>
+          </div>
+
+          <!-- 휴대폰 원격 촬영 제어 (PC에서 제어) -->
+          <div id="pc-remote-control-box" class="hidden w-full text-left bg-slate-900/70 p-3 rounded-xl border border-cyan-500/30 mt-3">
+            <div class="flex items-center justify-between mb-2">
+              <span data-i18n="remoteControlTitle" class="text-xs font-semibold text-cyan-300">휴대폰 원격 촬영 제어</span>
+              <span id="pc-remote-target-label" class="text-[10px] text-red-300 font-semibold"></span>
+            </div>
+            <div class="mb-2">
+              <select id="pc-remote-target" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-cyan-500">
+              </select>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button id="btn-pc-remote-rec-start" type="button" data-i18n="startRecBtn" class="py-2 px-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold transition whitespace-nowrap">
+                촬영 시작
+              </button>
+              <button id="btn-pc-remote-rec-stop" type="button" data-i18n="stopRec" class="py-2 px-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold transition whitespace-nowrap">
+                촬영 종료 및 전송
+              </button>
+              <button id="btn-pc-remote-photo" type="button" data-i18n="takePhotoBtn" class="py-2 px-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold transition whitespace-nowrap">
+                사진 찍기
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 우측: 수신 진행률 & 영상 목록 -->
+        <div class="lg:col-span-2 flex flex-col gap-4">
+          <!-- 현재 수신 중인 전송 카드 -->
+          <div id="pc-active-transfers" class="space-y-2 hidden"></div>
+
+          <!-- 수신된 영상 목록 헤더 -->
+          <div class="glass-card rounded-2xl p-5 flex-1 flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 data-i18n="receivedMediaTitle" class="text-base font-bold text-white">수신된 미디어 목록</h3>
+                <p data-i18n="receivedMediaDesc" class="text-xs text-slate-400">기기별로 필터링하거나 일괄 다운로드할 수 있습니다.</p>
+              </div>
+              <button id="btn-pc-download-all" type="button" data-i18n="downloadAllBtn" class="hidden px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition shadow-lg shadow-indigo-500/20">
+                전체 일괄 저장
+              </button>
+            </div>
+
+            <!-- 기기 필터 탭 -->
+            <div id="pc-filter-tabs" class="flex flex-wrap gap-1.5 mb-4">
+              <button type="button" data-filter="ALL" class="filter-tab px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white" data-i18n="allFilter">전체</button>
+            </div>
+
+            <!-- 비디오 리스트 -->
+            <div id="pc-video-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 content-start">
+              <div class="col-span-full text-center py-12 text-slate-500 text-sm" data-i18n="emptyReceived">
+                휴대폰에서 영상이나 사진을 촬영해 전송하면 이곳에 표시됩니다.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 휴대폰 (촬영 및 전송 모드) 화면 -->
+    <section id="view-phone" class="hidden space-y-5 max-w-xl mx-auto w-full">
+      <!-- 연결 설정 카드 -->
+      <div class="glass-card rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span data-i18n="laptopConnLabel" class="text-xs font-semibold text-slate-300">노트북 연결</span>
+          <span id="phone-conn-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-400">
+            미연결 (오프라인 저장 모드)
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label data-i18n="deviceNameLabel" class="block text-[11px] text-slate-400 mb-1">내 기기 이름 (구분용)</label>
+            <input id="phone-device-name" type="text" maxlength="20" placeholder="예: 철수-아이폰" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500" />
+          </div>
+          <div>
+            <label data-i18n="roomCodeLabel" class="block text-[11px] text-slate-400 mb-1">노트북 연결 코드</label>
+            <div class="flex gap-1.5">
+              <input id="phone-room-input" type="text" maxlength="8" placeholder="Z9PZT" value="Z9PZT" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase tracking-wider font-bold focus:outline-none focus:border-cyan-500" />
+              <button id="btn-phone-connect" type="button" data-i18n="connectBtn" class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold whitespace-nowrap transition">
+                연결
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 카메라 프리뷰 및 촬영 컨트롤 -->
+      <div class="glass-card rounded-2xl overflow-hidden">
+        <div class="relative bg-black aspect-video flex items-center justify-center overflow-hidden">
+          <video id="phone-preview" autoplay playsinline muted class="w-full h-full object-cover"></video>
+
+          <!-- 녹화 타이머 뱃지 -->
+          <div id="phone-rec-badge" class="hidden absolute top-3 left-3 flex items-center gap-1.5 bg-red-600/90 text-white text-xs font-bold px-2.5 py-1 rounded-full">
+            <span class="w-2 h-2 rounded-full bg-white animate-ping"></span>
+            <span id="phone-rec-timer">00:00</span>
+          </div>
+
+          <!-- 전/후면 카메라 전환 버튼 -->
+          <button id="btn-switch-camera" type="button" title="카메라 전환" class="absolute top-3 right-3 p-2 rounded-full bg-slate-900/70 text-white hover:bg-slate-800 border border-white/10 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+          </button>
+
+          <!-- 카메라 권한 안내 오버레이 -->
+          <div id="phone-camera-placeholder" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/90 p-4 text-center">
+            <p class="text-xs text-slate-300 mb-3" data-i18n="cameraPermissionMsg">카메라를 켜서 영상을 촬영하거나 아래 버튼으로 갤러리 영상을 선택하세요.</p>
+            <button id="btn-start-camera" type="button" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition" data-i18n="turnOnCameraBtn">
+              카메라 켜기
+            </button>
+          </div>
+        </div>
+
+        <!-- 촬영 / 사진 / 갤러리 버튼 -->
+        <div class="p-4 space-y-3">
+          <div class="grid grid-cols-3 gap-2">
+            <button id="btn-record" type="button" class="w-full min-w-0 py-3.5 px-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-red-600/20 transition flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <span class="w-2.5 h-2.5 rounded-full bg-white shrink-0"></span>
+              <span data-i18n="startRecBtn">촬영 시작</span>
+            </button>
+            <button id="btn-capture-photo" type="button" class="w-full min-w-0 py-3.5 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-indigo-600/20 transition flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              <span data-i18n="takePhotoBtn">사진 찍기</span>
+            </button>
+            <label class="w-full min-w-0 py-3.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs sm:text-sm border border-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer text-center whitespace-nowrap">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+              </svg>
+              <span data-i18n="galleryBtn">갤러리 선택</span>
+              <input id="input-gallery-video" type="file" accept="video/*,image/*" multiple class="hidden" />
+            </label>
+          </div>
+
+          <!-- 내 기기에도 저장 체크박스 (기본값 체크됨) -->
+          <div class="flex items-center justify-between bg-slate-900/70 px-3.5 py-2.5 rounded-xl border border-slate-800">
+            <div>
+              <p data-i18n="saveLocalLabel" class="text-xs font-medium text-slate-200">내 기기에도 저장</p>
+              <p data-i18n="saveLocalDesc" class="text-[11px] text-slate-400">촬영/선택한 영상을 휴대폰 다운로드 폴더에도 보관합니다.</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="phone-save-local" class="sr-only peer" checked />
+              <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 오프라인 임시 저장 & 전송 대기열 (IndexedDB) -->
+      <div class="glass-card rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 data-i18n="queueTitle" class="text-sm font-bold text-white">전송 대기열 (오프라인 임시 저장)</h3>
+            <p data-i18n="queueDesc" class="text-[11px] text-slate-400">미연결 시 이곳에 저장되며, 연결되면 자동 전송됩니다.</p>
+          </div>
+          <button id="btn-flush-queue" type="button" data-i18n="sendNowBtn" class="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 text-xs font-semibold border border-cyan-500/30 transition">
+            지금 전송
+          </button>
+        </div>
+
+        <div id="phone-queue-list" class="space-y-2 text-xs">
+          <p class="text-slate-500 text-center py-4" data-i18n="queueEmpty">대기 중인 영상이 없습니다.</p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- PWA 설치 안내 모달 -->
+  <div id="pwa-modal" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="glass-card rounded-2xl max-w-md w-full p-6">
+      <h3 class="text-lg font-bold text-white mb-2" data-i18n="pwaModalTitle">홈 화면에 앱으로 설치하기</h3>
+      <p class="text-xs text-slate-300 leading-relaxed mb-4" data-i18n="pwaModalDesc">
+        이 페이지는 PWA(Progressive Web App)를 지원합니다. 홈 화면에 추가하면 일반 앱처럼 전체 화면으로 빠르게 실행할 수 있습니다.
+      </p>
+      <ul class="text-xs text-slate-300 space-y-2 mb-5 bg-slate-900/70 p-3.5 rounded-xl border border-slate-800">
+        <li data-i18n="pwaAndroid">• <strong>안드로이드 (Chrome):</strong> 우측 상단 메뉴(⋮) → <em>홈 화면에 추가</em> 또는 <em>앱 설치</em></li>
+        <li data-i18n="pwaIos">• <strong>아이폰 (Safari):</strong> 하단 공유 버튼(□↑) → <em>홈 화면에 추가</em></li>
+        <li data-i18n="pwaPc">• <strong>노트북 (Chrome/Edge):</strong> 주소창 우측 설치 아이콘 클릭</li>
+      </ul>
+      <button id="btn-close-pwa" type="button" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition" data-i18n="confirmBtn">
+        확인
+      </button>
+    </div>
+  </div>
+
+  <!-- 외부망(TURN) 설정 모달 -->
+  <div id="turn-modal" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="glass-card rounded-2xl max-w-md w-full p-6">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-lg font-bold text-white" data-i18n="turnModalTitle">외부망(TURN) 설정</h3>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="turn-enabled" class="sr-only peer" />
+          <div class="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+        </label>
+      </div>
+      <p class="text-xs text-slate-400 leading-relaxed mb-4" data-i18n="turnModalDesc">
+        모임 등 같은 네트워크(Wi-Fi)에서는 끌 수 있고, 외부(LTE/5G)에서 접속할 때만 켜서 사용하세요. 입력한 정보는 내 기기 브라우저에만 저장됩니다.
+      </p>
+
+      <div class="space-y-3 mb-5">
+        <div>
+          <label for="turn-url" class="block text-[11px] font-semibold text-slate-300 mb-1" data-i18n="turnUrlLabel">TURN 서버 주소 (URL, 여러 개는 쉼표로 구분)</label>
+          <input id="turn-url" type="text" data-i18n-placeholder="turnUrlPlaceholder" placeholder="예: turns:turn.cloudflare.com:443?transport=tcp, turn:turn.cloudflare.com:3478?transport=udp" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div>
+          <label for="turn-username" class="block text-[11px] font-semibold text-slate-300 mb-1" data-i18n="turnUserLabel">사용자 이름 (Username)</label>
+          <input id="turn-username" type="text" data-i18n-placeholder="turnUserPlaceholder" placeholder="발급받은 Username" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div>
+          <label for="turn-credential" class="block text-[11px] font-semibold text-slate-300 mb-1" data-i18n="turnCredLabel">비밀번호 (Credential)</label>
+          <input id="turn-credential" type="password" data-i18n-placeholder="turnCredPlaceholder" placeholder="발급받은 Credential" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+      </div>
+
+      <div class="flex gap-2">
+        <button id="btn-clear-turn" type="button" class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition" data-i18n="resetBtn">
+          초기화
+        </button>
+        <button id="btn-close-turn" type="button" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition" data-i18n="closeBtn">
+          닫기
+        </button>
+        <button id="btn-save-turn" type="button" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition" data-i18n="saveApplyBtn">
+          저장 및 적용
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // =========================================================
+      // 1. PWA Manifest 및 Service Worker 동적 등록
+      // =========================================================
+      const manifestData = {
+        name: "SnapToPC - P2P 다중 영상 수집기",
+        short_name: "SnapToPC",
+        start_url: ".",
+        display: "standalone",
+        background_color: "#0f172a",
+        theme_color: "#0f172a",
+        icons: [
+          {
+            src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="40" fill="#4f46e5"/><path d="M56 68h52a12 12 0 0112 12v32a12 12 0 01-12 12H56a12 12 0 01-12-12V80a12 12 0 0112-12zm64 20l28-14v44l-28-14V88z" fill="#fff"/></svg>'),
+            sizes: "192x192",
+            type: "image/svg+xml"
+          }
+        ]
+      };
+      const manifestBlob = new Blob([JSON.stringify(manifestData)], { type: "application/json" });
+      const manifestLink = document.createElement("link");
+      manifestLink.rel = "manifest";
+      manifestLink.href = URL.createObjectURL(manifestBlob);
+      document.head.appendChild(manifestLink);
+
+      if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+        const swCode = `
+          self.addEventListener('install', (e) => self.skipWaiting());
+          self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch', (e) => {});
+        `;
+        const swBlob = new Blob([swCode], { type: "application/javascript" });
+        navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+      }
+
+      // =========================================================
+      // 2. 유틸리티 & 토스트 알림 & 외부망(TURN) 설정
+      // =========================================================
+      const TURN_STORAGE_KEY = "snap2pc_turn_config";
+      const DEFAULT_TURN_CONFIG = {
+        enabled: true,
+        urls: "stun:stun.cloudflare.com:3478, turn:turn.cloudflare.com:3478?transport=udp, turns:turn.cloudflare.com:443?transport=tcp",
+        username: "g0d4b37857713e5d7a31ebbb7d3e3f6e49e091a594c7143b5ff509f1c5d631ff",
+        credential: "3616c49ddda5e2d53e25f3676418193d02f8c7a37908f605d5a795d546fb88cf"
+      };
+
+      function getTurnConfig() {
+        try {
+          const raw = localStorage.getItem(TURN_STORAGE_KEY);
+          if (!raw) return { ...DEFAULT_TURN_CONFIG };
+          const parsed = JSON.parse(raw);
+          if (!parsed.urls && !parsed.username && !parsed.credential) {
+            return { ...DEFAULT_TURN_CONFIG };
+          }
+          return {
+            enabled: Boolean(parsed.enabled),
+            urls: String(parsed.urls || ""),
+            username: String(parsed.username || ""),
+            credential: String(parsed.credential || "")
+          };
+        } catch (e) {
+          return { ...DEFAULT_TURN_CONFIG };
+        }
+      }
+
+      function saveTurnConfig(cfg) {
+        try {
+          localStorage.setItem(TURN_STORAGE_KEY, JSON.stringify(cfg));
+        } catch (e) {}
+        updateTurnIndicator();
+      }
+
+      function getIceServers() {
+        const servers = [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" }
+        ];
+        const cfg = getTurnConfig();
+        if (cfg.enabled && cfg.urls.trim()) {
+          const urlList = cfg.urls.split(",").map((u) => u.trim()).filter(Boolean);
+          if (urlList.length > 0) {
+            const turnEntry = { urls: urlList.length === 1 ? urlList[0] : urlList };
+            if (cfg.username.trim()) turnEntry.username = cfg.username.trim();
+            if (cfg.credential.trim()) turnEntry.credential = cfg.credential.trim();
+            servers.push(turnEntry);
+          }
+        }
+        return servers;
+      }
+
+      function updateTurnIndicator() {
+        const dot = document.getElementById("turn-indicator-dot");
+        const cfg = getTurnConfig();
+        const isActive = cfg.enabled && cfg.urls.trim().length > 0;
+        if (dot) {
+          dot.className = isActive
+            ? "w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400"
+            : "w-2 h-2 rounded-full bg-slate-500";
+        }
+        if (typeof updateQrTurnStatusUI === "function") {
+          updateQrTurnStatusUI();
+        }
+      }
+
+      function encodeTurnPayload(cfg) {
+        try {
+          const json = JSON.stringify({
+            u: cfg.urls.trim(),
+            n: cfg.username.trim(),
+            c: cfg.credential.trim()
+          });
+          const bytes = new TextEncoder().encode(json);
+          let bin = "";
+          bytes.forEach((b) => { bin += String.fromCharCode(b); });
+          return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function decodeTurnPayload(encoded) {
+        try {
+          let b64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+          while (b64.length % 4) b64 += "=";
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const obj = JSON.parse(new TextDecoder().decode(bytes));
+          if (!obj || typeof obj.u !== "string" || !obj.u.trim()) return null;
+          return {
+            enabled: true,
+            urls: obj.u.trim(),
+            username: String(obj.n || "").trim(),
+            credential: String(obj.c || "").trim()
+          };
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function getTurnQrStatus() {
+        const cfg = getTurnConfig();
+        if (!cfg.enabled || !cfg.urls.trim()) {
+          return { valid: false, reason: "TURN 설정 꺼짐 또는 URL 없음", encoded: "" };
+        }
+        const encoded = encodeTurnPayload(cfg);
+        if (!encoded) {
+          return { valid: false, reason: "TURN 인코딩 실패", encoded: "" };
+        }
+        return { valid: true, reason: "", encoded };
+      }
+
+      function updateQrTurnStatusUI() {
+        const includeTurnEl = document.getElementById("pc-qr-include-turn");
+        const badgeEl = document.getElementById("pc-qr-turn-badge");
+        const warnEl = document.getElementById("pc-qr-turn-warn");
+        if (!includeTurnEl || !badgeEl || !warnEl) return;
+
+        const status = getTurnQrStatus();
+        if (status.valid) {
+          badgeEl.textContent = "TURN 설정됨";
+          badgeEl.className = "text-[10px] text-emerald-400 font-semibold";
+        } else {
+          badgeEl.textContent = "TURN 미설정";
+          badgeEl.className = "text-[10px] text-slate-500";
+        }
+
+        if (includeTurnEl.checked) {
+          warnEl.classList.remove("hidden");
+          warnEl.textContent = tr("turnQrNotice");
+          if (!status.valid) {
+            warnEl.textContent += ` (${status.reason})`;
+          }
+        } else {
+          warnEl.classList.add("hidden");
+          warnEl.textContent = "";
+        }
+      }
+
+      function showToast(message, type = "info") {
+        const container = document.getElementById("toast-container");
+        const el = document.createElement("div");
+        const colors = {
+          info: "bg-slate-800 border-slate-700 text-slate-100",
+          success: "bg-emerald-900/90 border-emerald-700 text-emerald-100",
+          error: "bg-red-900/90 border-red-700 text-red-100"
+        };
+        el.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-medium shadow-xl transition-all duration-300 ${colors[type] || colors.info}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = "0";
+          el.style.transform = "translateY(8px)";
+          setTimeout(() => el.remove(), 300);
+        }, 3200);
+      }
+
+      function generateRoomCode() {
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let code = "";
+        for (let i = 0; i < 5; i++) {
+          code += chars.charAt(Math.floor(Math.random() * chars.length));
+        }
+        return code;
+      }
+
+      function formatBytes(bytes) {
+        if (bytes === 0) return "0 B";
+        const k = 1024;
+        const sizes = ["B", "KB", "MB", "GB"];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+      }
+
+      function formatTimestamp(ts) {
+        const d = new Date(ts);
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+      }
+
+      function formatPrettyTime(ts) {
+        const d = new Date(ts);
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      }
+
+      function sanitizeFilename(name) {
+        return String(name || "device").replace(/[^a-zA-Z0-9가-힣_-]/g, "_");
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+
+      // =========================================================
+      // 3. IndexedDB 오프라인 임시 저장소 (휴대폰 대기열용)
+      // =========================================================
+      const DB_NAME = "SnapToPC_QueueDB";
+      const STORE_NAME = "videoQueue";
+
+      function openQueueDB() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              db.createObjectStore(STORE_NAME, { keyPath: "id" });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function addItemToQueue(item) {
+        const db = await openQueueDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readwrite");
+          tx.objectStore(STORE_NAME).put(item);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
+      async function getAllQueueItems() {
+        const db = await openQueueDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readonly");
+          const req = tx.objectStore(STORE_NAME).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function removeQueueItem(id) {
+        const db = await openQueueDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readwrite");
+          tx.objectStore(STORE_NAME).delete(id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
+      // =========================================================
+      // 4. 화면 전환 네비게이션
+      // =========================================================
+      const views = {
+        landing: document.getElementById("view-landing"),
+        pc: document.getElementById("view-pc"),
+        phone: document.getElementById("view-phone")
+      };
+
+      function showView(name) {
+        Object.keys(views).forEach((k) => {
+          views[k].classList.toggle("hidden", k !== name);
+        });
+      }
+
+      document.getElementById("btn-home").addEventListener("click", () => {
+        showView("landing");
+      });
+
+      document.getElementById("btn-install-guide").addEventListener("click", () => {
+        document.getElementById("pwa-modal").classList.remove("hidden");
+        document.getElementById("pwa-modal").classList.add("flex");
+      });
+
+      document.getElementById("btn-close-pwa").addEventListener("click", () => {
+        document.getElementById("pwa-modal").classList.add("hidden");
+        document.getElementById("pwa-modal").classList.remove("flex");
+      });
+
+      // TURN 설정 모달 이벤트
+      document.getElementById("btn-turn-settings").addEventListener("click", () => {
+        const cfg = getTurnConfig();
+        document.getElementById("turn-enabled").checked = cfg.enabled;
+        document.getElementById("turn-url").value = cfg.urls;
+        document.getElementById("turn-username").value = cfg.username;
+        document.getElementById("turn-credential").value = cfg.credential;
+        document.getElementById("turn-modal").classList.remove("hidden");
+        document.getElementById("turn-modal").classList.add("flex");
+      });
+
+      document.getElementById("btn-close-turn").addEventListener("click", () => {
+        document.getElementById("turn-modal").classList.add("hidden");
+        document.getElementById("turn-modal").classList.remove("flex");
+      });
+
+      document.getElementById("btn-clear-turn").addEventListener("click", () => {
+        document.getElementById("turn-enabled").checked = false;
+        document.getElementById("turn-url").value = "";
+        document.getElementById("turn-username").value = "";
+        document.getElementById("turn-credential").value = "";
+        saveTurnConfig({ enabled: false, urls: "", username: "", credential: "" });
+        if (pcRoomCode && !views.pc.classList.contains("hidden")) {
+          renderPcQrCode(pcRoomCode);
+        }
+        showToast(tr("turnCleared"), "info");
+      });
+
+      document.getElementById("btn-save-turn").addEventListener("click", () => {
+        const enabled = document.getElementById("turn-enabled").checked;
+        const urls = document.getElementById("turn-url").value.trim();
+        const username = document.getElementById("turn-username").value.trim();
+        const credential = document.getElementById("turn-credential").value.trim();
+
+        if (enabled && !urls) {
+          showToast(tr("turnNeedUrl"), "error");
+          return;
+        }
+
+        saveTurnConfig({ enabled, urls, username, credential });
+        document.getElementById("turn-modal").classList.add("hidden");
+        document.getElementById("turn-modal").classList.remove("flex");
+        showToast(enabled ? tr("turnSavedOn") : tr("turnSavedOff"), "success");
+
+        if (!views.pc.classList.contains("hidden") && pcRoomCode) {
+          startPcPeerWithCode(pcRoomCode);
+        } else if (!views.phone.classList.contains("hidden")) {
+          const code = document.getElementById("phone-room-input").value.trim().toUpperCase();
+          if (code) connectPhoneToPc(code);
+        }
+      });
+
+      updateTurnIndicator();
+
+      // =========================================================
+      // 5. 노트북 / PC (수신 모드) 로직
+      // =========================================================
+      const DEFAULT_PC_ROOM_CODE = "Z9PZT";
+      let pcPeer = null;
+      let pcRoomCode = "";
+      let pcSessionCounter = 0;
+      const connectedSenders = new Map();
+      const incomingTransfers = new Map();
+      const receivedVideos = [];
+      let currentFilter = "ALL";
+      const PC_QR_URL_STORAGE_KEY = "snap2pc_qr_base_url";
+      const PC_ROOM_CODE_STORAGE_KEY = "snap2pc_pc_room_code";
+
+      function normalizeRoomCode(raw) {
+        return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      }
+
+      function getSavedPcRoomCode() {
+        try {
+          const saved = normalizeRoomCode(localStorage.getItem(PC_ROOM_CODE_STORAGE_KEY));
+          if (saved && saved.length >= 3) return saved;
+        } catch (e) {}
+        return DEFAULT_PC_ROOM_CODE;
+      }
+
+      function savePcRoomCode(code) {
+        try {
+          localStorage.setItem(PC_ROOM_CODE_STORAGE_KEY, code);
+        } catch (e) {}
+      }
+
+      function getDefaultQrBaseUrl() {
+        const u = new URL(window.location.href);
+        u.search = "";
+        u.hash = "";
+        return u.toString();
+      }
+
+      function buildJoinUrl(code) {
+        const inputEl = document.getElementById("pc-qr-base-url");
+        let baseStr = (inputEl && inputEl.value.trim()) ? inputEl.value.trim() : getDefaultQrBaseUrl();
+        if (!/^https?:\/\//i.test(baseStr)) {
+          baseStr = "http://" + baseStr;
+        }
+        try {
+          const targetUrl = new URL(baseStr);
+          if (targetUrl.pathname === "/" || !targetUrl.pathname) {
+            targetUrl.pathname = window.location.pathname;
+          }
+          targetUrl.searchParams.set("room", code);
+
+          const includeTurnEl = document.getElementById("pc-qr-include-turn");
+          if (includeTurnEl && includeTurnEl.checked) {
+            const turnStatus = getTurnQrStatus();
+            if (turnStatus.valid && turnStatus.encoded) {
+              targetUrl.searchParams.set("turn", turnStatus.encoded);
+            } else {
+              targetUrl.searchParams.delete("turn");
+            }
+          } else {
+            targetUrl.searchParams.delete("turn");
+          }
+
+          return targetUrl.toString();
+        } catch (e) {
+          const fallback = new URL(getDefaultQrBaseUrl());
+          fallback.searchParams.set("room", code);
+          return fallback.toString();
+        }
+      }
+
+      function renderPcQrCode(code) {
+        const joinUrl = buildJoinUrl(code);
+        const qrContainer = document.getElementById("pc-qrcode");
+        qrContainer.innerHTML = "";
+        new QRCode(qrContainer, {
+          text: joinUrl,
+          width: 144,
+          height: 144,
+          colorDark: "#0f172a",
+          colorLight: "#ffffff",
+          correctLevel: QRCode.CorrectLevel.L
+        });
+
+        const previewEl = document.getElementById("pc-qr-url-preview");
+        const warnEl = document.getElementById("pc-qr-localhost-warn");
+        if (previewEl) {
+          previewEl.textContent = joinUrl;
+        }
+        if (warnEl) {
+          const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(joinUrl);
+          warnEl.classList.toggle("hidden", !isLocal);
+        }
+      }
+
+      function detectLocalIpAddress() {
+        return new Promise((resolve) => {
+          try {
+            const pc = new RTCPeerConnection({ iceServers: [] });
+            pc.createDataChannel("ip");
+            let found = null;
+            pc.onicecandidate = (e) => {
+              if (!e.candidate) {
+                pc.close();
+                resolve(found);
+                return;
+              }
+              const match = e.candidate.candidate.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+              if (match && !match[1].startsWith("127.") && match[1] !== "0.0.0.0") {
+                found = match[1];
+                pc.close();
+                resolve(found);
+              }
+            };
+            pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => resolve(null));
+            setTimeout(() => {
+              try { pc.close(); } catch (e) {}
+              resolve(found);
+            }, 2500);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      }
+
+      const qrUrlInput = document.getElementById("pc-qr-base-url");
+      const savedQrBaseUrl = localStorage.getItem(PC_QR_URL_STORAGE_KEY);
+      qrUrlInput.value = savedQrBaseUrl || getDefaultQrBaseUrl();
+
+      qrUrlInput.addEventListener("input", () => {
+        const val = qrUrlInput.value.trim();
+        if (val) {
+          localStorage.setItem(PC_QR_URL_STORAGE_KEY, val);
+        } else {
+          localStorage.removeItem(PC_QR_URL_STORAGE_KEY);
+        }
+        if (pcRoomCode) renderPcQrCode(pcRoomCode);
+      });
+
+      document.getElementById("btn-reset-qr-url").addEventListener("click", () => {
+        const defUrl = getDefaultQrBaseUrl();
+        qrUrlInput.value = defUrl;
+        localStorage.removeItem(PC_QR_URL_STORAGE_KEY);
+        if (pcRoomCode) renderPcQrCode(pcRoomCode);
+        showToast(tr("qrUrlReset"), "info");
+      });
+
+      document.getElementById("pc-qr-include-turn").addEventListener("change", (e) => {
+        if (e.target.checked) {
+          const status = getTurnQrStatus();
+          if (!status.valid) {
+            e.target.checked = false;
+            updateQrTurnStatusUI();
+            showToast(tr("qrNeedTurnFirst"), "error");
+            return;
+          }
+        }
+        updateQrTurnStatusUI();
+        if (pcRoomCode) renderPcQrCode(pcRoomCode);
+      });
+
+      document.getElementById("btn-detect-local-ip").addEventListener("click", async () => {
+        const ip = await detectLocalIpAddress();
+        if (!ip) {
+          showToast(tr("ipDetectFail"), "error");
+          return;
+        }
+        const current = new URL(getDefaultQrBaseUrl());
+        current.hostname = ip;
+        const detectedUrl = current.toString();
+        qrUrlInput.value = detectedUrl;
+        localStorage.setItem(PC_QR_URL_STORAGE_KEY, detectedUrl);
+        if (pcRoomCode) renderPcQrCode(pcRoomCode);
+        showToast(tr("ipDetected" , [ip]), "success");
+      });
+
+      function startPcPeerWithCode(code) {
+        const normalized = normalizeRoomCode(code) || DEFAULT_PC_ROOM_CODE;
+        pcRoomCode = normalized;
+        savePcRoomCode(pcRoomCode);
+        document.getElementById("pc-room-code").textContent = pcRoomCode;
+        renderPcQrCode(pcRoomCode);
+
+        const badge = document.getElementById("pc-status-badge");
+        badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300";
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span><span data-i18n="connecting">${tr("connecting")}</span>`;
+
+        if (pcPeer) {
+          try { pcPeer.destroy(); } catch (e) {}
+          pcPeer = null;
+        }
+        connectedSenders.clear();
+        renderConnectedDevices();
+
+        pcPeer = new Peer("snap2pc-" + pcRoomCode, {
+          debug: 1,
+          config: { iceServers: getIceServers() }
+        });
+
+        pcPeer.on("open", () => {
+          badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300";
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span data-i18n="waitingReceive">${tr("waitingReceive")}</span>`;
+        });
+
+        pcPeer.on("connection", (conn) => {
+          conn.on("open", () => {
+            connectedSenders.set(conn.peer, { conn, deviceName: "", unnamed: true, isRecording: false, lastSeen: Date.now() });
+            renderConnectedDevices();
+          });
+
+          conn.on("data", (data) => {
+            handlePcIncomingData(conn, data);
+          });
+
+          conn.on("close", () => {
+            if (connectedSenders.get(conn.peer)?.conn === conn) {
+              connectedSenders.delete(conn.peer);
+            }
+            for (const [sid, t] of incomingTransfers.entries()) {
+              if (t.conn === conn) {
+                incomingTransfers.delete(sid);
+                document.getElementById(`transfer-card-${sid}`)?.remove();
+              }
+            }
+            if (incomingTransfers.size === 0) {
+              document.getElementById("pc-active-transfers")?.classList.add("hidden");
+            }
+            renderConnectedDevices();
+          });
+
+          conn.on("error", () => {
+            if (connectedSenders.get(conn.peer)?.conn === conn) {
+              connectedSenders.delete(conn.peer);
+            }
+            for (const [sid, t] of incomingTransfers.entries()) {
+              if (t.conn === conn) {
+                incomingTransfers.delete(sid);
+                document.getElementById(`transfer-card-${sid}`)?.remove();
+              }
+            }
+            if (incomingTransfers.size === 0) {
+              document.getElementById("pc-active-transfers")?.classList.add("hidden");
+            }
+            renderConnectedDevices();
+          });
+        });
+
+        pcPeer.on("error", (err) => {
+          console.error("PC Peer error:", err);
+          if (err && err.type === "unavailable-id") {
+            badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300";
+            badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span data-i18n="codeInUse">${tr("codeInUse")}</span>`;
+            showToast(tr("codeInUseDetail" , [pcRoomCode]), "error");
+          } else {
+            badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-500/15 text-red-300";
+            badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span><span data-i18n="connError">${tr("connError")}</span>`;
+            showToast(tr("connFailed"), "error");
+          }
+        });
+      }
+
+      function initPcMode() {
+        showView("pc");
+        const initialCode = getSavedPcRoomCode();
+        startPcPeerWithCode(initialCode);
+      }
+
+      document.getElementById("btn-mode-pc").addEventListener("click", initPcMode);
+
+      document.getElementById("pc-remote-target").addEventListener("change", renderRemoteControlPanel);
+      document.getElementById("btn-pc-remote-rec-start").addEventListener("click", () => sendRemoteCommandToPhone("startRec"));
+      document.getElementById("btn-pc-remote-rec-stop").addEventListener("click", () => sendRemoteCommandToPhone("stopRec"));
+      document.getElementById("btn-pc-remote-photo").addEventListener("click", () => sendRemoteCommandToPhone("takePhoto"));
+
+      document.getElementById("btn-edit-pc-code").addEventListener("click", () => {
+        const editor = document.getElementById("pc-code-editor");
+        const input = document.getElementById("pc-custom-code-input");
+        editor.classList.toggle("hidden");
+        if (!editor.classList.contains("hidden")) {
+          input.value = pcRoomCode || DEFAULT_PC_ROOM_CODE;
+          input.focus();
+          input.select();
+        }
+      });
+
+      document.getElementById("btn-random-pc-code").addEventListener("click", () => {
+        document.getElementById("pc-custom-code-input").value = generateRoomCode();
+      });
+
+      document.getElementById("btn-apply-pc-code").addEventListener("click", () => {
+        const nextCode = normalizeRoomCode(document.getElementById("pc-custom-code-input").value);
+        if (nextCode.length < 3) {
+          showToast(tr("codeMinLen"), "error");
+          return;
+        }
+        document.getElementById("pc-code-editor").classList.add("hidden");
+        startPcPeerWithCode(nextCode);
+        showToast(tr("codeChanged" , [nextCode]), "success");
+      });
+
+      document.getElementById("btn-reset-default-code").addEventListener("click", () => {
+        document.getElementById("pc-code-editor").classList.add("hidden");
+        startPcPeerWithCode(DEFAULT_PC_ROOM_CODE);
+        showToast(tr("codeRestored" , [DEFAULT_PC_ROOM_CODE]), "success");
+      });
+
+      function renderConnectedDevices() {
+        const listEl = document.getElementById("pc-connected-devices");
+        const countEl = document.getElementById("pc-device-count");
+        if (!listEl || !countEl) return;
+
+        localize(countEl, "deviceCount", [connectedSenders.size]);
+        if (connectedSenders.size === 0) {
+          listEl.innerHTML = `<p class="text-slate-500 text-center py-2"><span data-i18n="noDevices">${tr("noDevices")}</span></p>`;
+          renderRemoteControlPanel();
+          return;
+        }
+
+        listEl.innerHTML = "";
+        connectedSenders.forEach((sender) => {
+          const row = document.createElement("div");
+          row.className = "flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-lg border border-slate-800 gap-2";
+          const recBadgeHtml = sender.isRecording
+            ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/20 text-red-300 font-semibold shrink-0 animate-pulse">${escapeHtml(tr("remoteRecordingBadge"))}</span>`
+            : "";
+          row.innerHTML = `
+            <span class="text-slate-200 font-medium truncate">${escapeHtml(sender.unnamed && !sender.deviceName ? tr("unnamed") : sender.deviceName)}</span>
+            <div class="flex items-center gap-1 shrink-0">
+              ${recBadgeHtml}
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold"><span data-i18n="connected">${tr("connected")}</span></span>
+            </div>
+          `;
+          listEl.appendChild(row);
+        });
+        renderRemoteControlPanel();
+      }
+
+      function renderRemoteControlPanel() {
+        const box = document.getElementById("pc-remote-control-box");
+        const selectEl = document.getElementById("pc-remote-target");
+        const targetLabel = document.getElementById("pc-remote-target-label");
+        const btnStart = document.getElementById("btn-pc-remote-rec-start");
+        const btnStop = document.getElementById("btn-pc-remote-rec-stop");
+        const btnPhoto = document.getElementById("btn-pc-remote-photo");
+        if (!box || !selectEl) return;
+
+        if (connectedSenders.size === 0) {
+          box.classList.add("hidden");
+          return;
+        }
+
+        box.classList.remove("hidden");
+        const prevSelected = selectEl.value || "ALL";
+        selectEl.innerHTML = "";
+
+        if (connectedSenders.size > 1) {
+          const allOpt = document.createElement("option");
+          allOpt.value = "ALL";
+          allOpt.textContent = tr("remoteAllDevices", [connectedSenders.size]);
+          selectEl.appendChild(allOpt);
+        }
+
+        connectedSenders.forEach((sender, peerId) => {
+          const opt = document.createElement("option");
+          opt.value = peerId;
+          const label = sender.unnamed && !sender.deviceName ? tr("unnamed") : sender.deviceName;
+          opt.textContent = sender.isRecording ? `${label} (${tr("remoteRecordingBadge")})` : label;
+          selectEl.appendChild(opt);
+        });
+
+        if (Array.from(selectEl.options).some((o) => o.value === prevSelected)) {
+          selectEl.value = prevSelected;
+        }
+
+        const selectedPeer = selectEl.value;
+        const targets = selectedPeer === "ALL"
+          ? Array.from(connectedSenders.values())
+          : (connectedSenders.has(selectedPeer) ? [connectedSenders.get(selectedPeer)] : []);
+
+        const anyRecording = targets.some((s) => s.isRecording);
+        const allRecording = targets.length > 0 && targets.every((s) => s.isRecording);
+
+        if (btnStart) btnStart.disabled = targets.length === 0 || allRecording;
+        if (btnStop) btnStop.disabled = targets.length === 0 || !anyRecording;
+        if (btnPhoto) btnPhoto.disabled = targets.length === 0;
+        if (targetLabel) {
+          targetLabel.textContent = anyRecording ? tr("remoteRecordingBadge") : "";
+        }
+      }
+
+      function sendRemoteCommandToPhone(action) {
+        const selectEl = document.getElementById("pc-remote-target");
+        if (!selectEl || connectedSenders.size === 0) {
+          showToast(tr("noDevices"), "error");
+          return;
+        }
+        const selectedPeer = selectEl.value;
+        const targets = selectedPeer === "ALL"
+          ? Array.from(connectedSenders.values())
+          : (connectedSenders.has(selectedPeer) ? [connectedSenders.get(selectedPeer)] : []);
+
+        if (targets.length === 0) return;
+
+        let sentCount = 0;
+        targets.forEach((sender) => {
+          if (sender.conn && sender.conn.open) {
+            reply(sender.conn, { type: "remoteCommand", action });
+            sentCount += 1;
+          }
+        });
+
+        if (sentCount > 0) {
+          const actionKey = action === "startRec"
+            ? "remoteCmdStartSent"
+            : action === "stopRec"
+              ? "remoteCmdStopSent"
+              : "remoteCmdPhotoSent";
+          showToast(tr(actionKey), "info");
+        }
+      }
+
+      const MAX_TRANSFER_BYTES = 2 * 1024 * 1024 * 1024;
+      const MAX_CHUNK_BYTES = 1024 * 1024;
+      const MAX_CHUNKS = 32768;
+      const MAX_ACTIVE_TRANSFERS = 16;
+      const STALE_TIMEOUT_MS = 60000;
+      const ALLOWED_MIMES = new Set([
+        "video/webm", "video/mp4", "video/quicktime", "video/x-matroska", "video/3gpp",
+        "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif"
+      ]);
+
+      function normalizeMime(raw) {
+        const base = typeof raw === "string" ? raw.split(";")[0].trim().toLowerCase() : "";
+        return ALLOWED_MIMES.has(base) ? base : null;
+      }
+
+      function validClientId(id) {
+        return typeof id === "string" && id.length >= 8 && id.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(id);
+      }
+
+      function reply(conn, msg) {
+        if (!conn || !conn.open) return;
+        try { conn.send(msg); } catch (e) {}
+      }
+
+      function retireConnection(conn) {
+        if (!conn) return;
+        if (connectedSenders.get(conn.peer)?.conn === conn) connectedSenders.delete(conn.peer);
+        for (const [sid, t] of incomingTransfers.entries()) {
+          if (t.conn === conn) {
+            incomingTransfers.delete(sid);
+            document.getElementById(`transfer-card-${sid}`)?.remove();
+          }
+        }
+        if (incomingTransfers.size === 0) document.getElementById("pc-active-transfers")?.classList.add("hidden");
+        try { conn.close(); } catch (e) {}
+      }
+
+      setInterval(() => {
+        const now = Date.now();
+        for (const [sid, t] of incomingTransfers.entries()) {
+          if (now - t.lastActivity > STALE_TIMEOUT_MS) {
+            incomingTransfers.delete(sid);
+            document.getElementById(`transfer-card-${sid}`)?.remove();
+          }
+        }
+        if (incomingTransfers.size === 0) document.getElementById("pc-active-transfers")?.classList.add("hidden");
+
+        let sendersChanged = false;
+        for (const [peerId, s] of connectedSenders.entries()) {
+          if (!s.conn?.open || now - (s.lastSeen || 0) > STALE_TIMEOUT_MS) {
+            retireConnection(s.conn);
+            connectedSenders.delete(peerId);
+            sendersChanged = true;
+          }
+        }
+        if (sendersChanged) renderConnectedDevices();
+      }, 15000);
+
+      function handlePcIncomingData(conn, data) {
+        if (!data || typeof data !== "object") return;
+        const registered = connectedSenders.get(conn.peer);
+        if (!registered || registered.conn !== conn) return;
+        registered.lastSeen = Date.now();
+
+        if (data.type === "heartbeat") {
+          reply(conn, { type: "heartbeatAck" });
+          return;
+        }
+
+        if (data.type === "hello") {
+          if (!validClientId(data.clientId)) return;
+          if (registered.clientId && registered.clientId !== data.clientId) return;
+          for (const other of connectedSenders.values()) {
+            if (other.conn !== conn && other.clientId === data.clientId) retireConnection(other.conn);
+          }
+          const devName = String(data.deviceName || "Phone").trim() || "Phone";
+          const current = connectedSenders.get(conn.peer) || { conn };
+          connectedSenders.set(conn.peer, { ...current, deviceName: devName, clientId: data.clientId, unnamed: false, isRecording: Boolean(data.isRecording) });
+          renderConnectedDevices();
+          showToast(tr("deviceConnected" , [devName]), "info");
+          return;
+        }
+
+        if (data.type === "phoneState") {
+          const current = connectedSenders.get(conn.peer);
+          if (current) {
+            current.isRecording = Boolean(data.isRecording);
+            renderConnectedDevices();
+          }
+          return;
+        }
+
+        if (data.type === "remoteAck") {
+          const senderName = (connectedSenders.get(conn.peer)?.deviceName) || tr("unnamed");
+          if (data.status === "error") {
+            showToast(tr("remoteCmdDeviceError", [senderName]), "error");
+          }
+          return;
+        }
+
+        if (connectedSenders.get(conn.peer)?.conn !== conn || typeof data.sessionId !== "string" || data.sessionId.length > 128) return;
+
+        if (data.type === "start") {
+          const senderEntry = connectedSenders.get(conn.peer);
+          if (!senderEntry || !senderEntry.clientId) {
+            reply(conn, { type: "reject", sessionId: data.sessionId, reason: "handshake-required" });
+            return;
+          }
+          const safeMime = normalizeMime(data.mimeType);
+          const totalChunks = Number(data.totalChunks);
+          const size = Number(data.size);
+          if (!safeMime || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_CHUNKS || !Number.isFinite(size) || size <= 0 || size > MAX_TRANSFER_BYTES) {
+            reply(conn, { type: "reject", sessionId: data.sessionId, reason: "invalid-metadata" });
+            return;
+          }
+          if (incomingTransfers.size >= MAX_ACTIVE_TRANSFERS) {
+            reply(conn, { type: "reject", sessionId: data.sessionId, reason: "busy" });
+            return;
+          }
+          const existing = incomingTransfers.get(data.sessionId);
+          if (existing) {
+            if (existing.conn === conn) {
+              reply(conn, { type: "startAck", sessionId: data.sessionId, nextChunkIndex: existing.nextIndex });
+            } else {
+              reply(conn, { type: "reject", sessionId: data.sessionId, reason: "session-conflict" });
+            }
+            return;
+          }
+          const devName = senderEntry.deviceName || String(data.deviceName || "Phone").trim() || "Phone";
+          const transfer = {
+            conn,
+            clientId: senderEntry.clientId,
+            deviceName: devName,
+            filename: typeof data.filename === "string" ? data.filename : "media.bin",
+            mimeType: safeMime,
+            size,
+            totalChunks,
+            receivedChunks: new Array(totalChunks),
+            nextIndex: 0,
+            receivedBytes: 0,
+            createdAt: typeof data.createdAt === "number" ? data.createdAt : Date.now(),
+            lastActivity: Date.now()
+          };
+          incomingTransfers.set(data.sessionId, transfer);
+          renderActiveTransferCard(data.sessionId, transfer);
+          reply(conn, { type: "startAck", sessionId: data.sessionId, nextChunkIndex: 0 });
+        } else if (data.type === "chunk") {
+          const transfer = incomingTransfers.get(data.sessionId);
+          if (!transfer || transfer.conn !== conn) return;
+          const idx = data.index;
+          if (!Number.isInteger(idx) || idx < 0 || idx >= transfer.totalChunks) return;
+          if (idx < transfer.nextIndex) {
+            reply(conn, { type: "ack", sessionId: data.sessionId, index: idx });
+            return;
+          }
+          if (idx !== transfer.nextIndex) return;
+
+          let buf = null;
+          if (data.chunk instanceof ArrayBuffer) buf = data.chunk;
+          else if (ArrayBuffer.isView(data.chunk)) {
+            buf = data.chunk.buffer.slice(data.chunk.byteOffset, data.chunk.byteOffset + data.chunk.byteLength);
+          } else if (data.chunk instanceof Blob) {
+            buf = data.chunk;
+          }
+          const chunkSize = buf instanceof ArrayBuffer ? buf.byteLength : (buf instanceof Blob ? buf.size : -1);
+          if (chunkSize <= 0 || chunkSize > MAX_CHUNK_BYTES || transfer.receivedBytes + chunkSize > transfer.size) {
+            incomingTransfers.delete(data.sessionId);
+            document.getElementById(`transfer-card-${data.sessionId}`)?.remove();
+            if (incomingTransfers.size === 0) document.getElementById("pc-active-transfers")?.classList.add("hidden");
+            reply(conn, { type: "reject", sessionId: data.sessionId, reason: "chunk-overflow" });
+            return;
+          }
+
+          transfer.receivedChunks[idx] = buf;
+          transfer.nextIndex += 1;
+          transfer.receivedBytes += chunkSize;
+          transfer.lastActivity = Date.now();
+          updateActiveTransferCard(data.sessionId, transfer);
+          reply(conn, { type: "ack", sessionId: data.sessionId, index: idx });
+        } else if (data.type === "end") {
+          const transfer = incomingTransfers.get(data.sessionId);
+          if (!transfer || transfer.conn !== conn) return;
+          if (transfer.nextIndex !== transfer.totalChunks) {
+            reply(conn, { type: "reject", sessionId: data.sessionId, reason: "incomplete" });
+            return;
+          }
+
+          const blob = new Blob(transfer.receivedChunks, { type: transfer.mimeType });
+          pcSessionCounter += 1;
+          const seq = String(pcSessionCounter).padStart(3, "0");
+          const ext = transfer.mimeType.includes("jpeg") ? ".jpg"
+            : transfer.mimeType.includes("png") ? ".png"
+            : transfer.mimeType.includes("webp") ? ".webp"
+            : transfer.mimeType.includes("heic") ? ".heic"
+            : transfer.mimeType.includes("heif") ? ".heif"
+            : transfer.mimeType.includes("gif") ? ".gif"
+            : transfer.mimeType.includes("mp4") ? ".mp4"
+            : transfer.mimeType.includes("quicktime") ? ".mov"
+            : ".webm";
+          const finalFilename = `${sanitizeFilename(transfer.deviceName)}_${formatTimestamp(transfer.createdAt)}_${seq}${ext}`;
+
+          receivedVideos.unshift({
+            id: data.sessionId,
+            deviceName: transfer.deviceName,
+            filename: finalFilename,
+            mimeType: transfer.mimeType,
+            size: blob.size,
+            createdAt: transfer.createdAt,
+            blob,
+            url: URL.createObjectURL(blob)
+          });
+
+          incomingTransfers.delete(data.sessionId);
+          removeActiveTransferCard(data.sessionId);
+          renderFilterTabs();
+          renderPcVideos();
+
+          const isImage = transfer.mimeType.startsWith("image/");
+          showToast(`${transfer.deviceName} · ${isImage ? tr("photoReceived") : tr("videoReceived")} (${finalFilename})`, "success");
+
+          if (document.getElementById("pc-auto-save").checked) {
+            triggerDownload(blob, finalFilename);
+          }
+
+          reply(conn, { type: "complete", sessionId: data.sessionId });
+        }
+      }
+
+      function renderActiveTransferCard(sessionId, transfer) {
+        const wrap = document.getElementById("pc-active-transfers");
+        wrap.classList.remove("hidden");
+        const card = document.createElement("div");
+        card.id = `transfer-card-${sessionId}`;
+        card.className = "glass-card rounded-xl p-3.5 border-indigo-500/40";
+        card.innerHTML = `
+          <div class="flex items-center justify-between text-xs mb-1.5">
+            <span class="font-semibold text-indigo-300">[${escapeHtml(transfer.deviceName)}] <span data-i18n="receiving">${tr("receiving")}</span></span>
+            <span id="transfer-pct-${sessionId}" class="font-bold text-white">0%</span>
+          </div>
+          <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+            <div id="transfer-bar-${sessionId}" class="bg-gradient-to-r from-indigo-500 to-cyan-400 h-2 rounded-full transition-all duration-150" style="width: 0%"></div>
+          </div>
+        `;
+        wrap.appendChild(card);
+      }
+
+      function updateActiveTransferCard(sessionId, transfer) {
+        const pct = Math.min(100, Math.round((transfer.nextIndex / transfer.totalChunks) * 100));
+        const pctEl = document.getElementById(`transfer-pct-${sessionId}`);
+        const barEl = document.getElementById(`transfer-bar-${sessionId}`);
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        if (barEl) barEl.style.width = `${pct}%`;
+      }
+
+      function removeActiveTransferCard(sessionId) {
+        const card = document.getElementById(`transfer-card-${sessionId}`);
+        if (card) card.remove();
+        if (incomingTransfers.size === 0) {
+          document.getElementById("pc-active-transfers").classList.add("hidden");
+        }
+      }
+
+      function renderFilterTabs() {
+        const tabsEl = document.getElementById("pc-filter-tabs");
+        const devices = Array.from(new Set(receivedVideos.map((v) => v.deviceName)));
+        tabsEl.innerHTML = "";
+
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.dataset.filter = "ALL";
+        allBtn.className = `px-3 py-1 rounded-lg text-xs font-semibold transition ${currentFilter === "ALL" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`;
+        allBtn.textContent = `${tr("allFilter")} (${receivedVideos.length})`;
+        allBtn.onclick = () => { currentFilter = "ALL"; renderFilterTabs(); renderPcVideos(); };
+        tabsEl.appendChild(allBtn);
+
+        devices.forEach((dev) => {
+          const cnt = receivedVideos.filter((v) => v.deviceName === dev).length;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.dataset.filter = dev;
+          btn.className = `px-3 py-1 rounded-lg text-xs font-semibold transition ${currentFilter === dev ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`;
+          btn.textContent = `${dev} (${cnt})`;
+          btn.onclick = () => { currentFilter = dev; renderFilterTabs(); renderPcVideos(); };
+          tabsEl.appendChild(btn);
+        });
+      }
+
+      function renderPcVideos() {
+        const listEl = document.getElementById("pc-video-list");
+        const btnAll = document.getElementById("btn-pc-download-all");
+        const filtered = currentFilter === "ALL"
+          ? receivedVideos
+          : receivedVideos.filter((v) => v.deviceName === currentFilter);
+
+        btnAll.classList.toggle("hidden", receivedVideos.length === 0);
+
+        if (filtered.length === 0) {
+          listEl.innerHTML = `<div class="col-span-full text-center py-12 text-slate-500 text-sm">${receivedVideos.length === 0 ? `<span data-i18n="emptyReceived">${tr("emptyReceived")}</span>` : `<span data-i18n="noVideosToShow">${tr("noVideosToShow")}</span>`}</div>`;
+          return;
+        }
+
+        listEl.innerHTML = "";
+        filtered.forEach((item) => {
+          const isImage = (item.mimeType || "").startsWith("image/");
+          const previewHtml = isImage
+            ? `<img src="${item.url}" alt="${escapeHtml(item.filename)}" class="w-full h-40 object-cover bg-black" />`
+            : `<video src="${item.url}" controls playsinline class="w-full h-40 object-cover bg-black"></video>`;
+
+          const card = document.createElement("div");
+          card.className = "bg-slate-900/80 border border-slate-800 rounded-xl overflow-hidden flex flex-col";
+          card.innerHTML = `
+            ${previewHtml}
+            <div class="p-3 flex-1 flex flex-col justify-between gap-2">
+              <div>
+                <div class="flex items-center justify-between gap-1 mb-1">
+                  <span class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10px] font-bold truncate">${escapeHtml(item.deviceName)}</span>
+                  <span class="text-[10px] text-slate-400">${formatPrettyTime(item.createdAt)}</span>
+                </div>
+                <p class="text-xs font-medium text-slate-200 truncate" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</p>
+                <p class="text-[11px] text-slate-400">${formatBytes(item.size)}</p>
+              </div>
+              <button type="button" class="btn-dl-one w-full py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white text-xs font-semibold transition" data-i18n="save">
+                ${tr("save")}
+              </button>
+            </div>
+          `;
+          card.querySelector(".btn-dl-one").addEventListener("click", () => {
+            triggerDownload(item.blob, item.filename);
+          });
+          listEl.appendChild(card);
+        });
+      }
+
+      document.getElementById("btn-pc-download-all").addEventListener("click", () => {
+        const target = currentFilter === "ALL"
+          ? receivedVideos
+          : receivedVideos.filter((v) => v.deviceName === currentFilter);
+        target.forEach((item, idx) => {
+          setTimeout(() => triggerDownload(item.blob, item.filename), idx * 350);
+        });
+      });
+
+      // =========================================================
+      // 6. 휴대폰 (촬영 및 송신 모드) 로직
+      // =========================================================
+      let phonePeer = null;
+      let phoneConn = null;
+      let isPhoneConnected = false;
+      let mediaStream = null;
+      let mediaRecorder = null;
+      let recordedChunks = [];
+      let isRecording = false;
+      let recTimerInterval = null;
+      let recSeconds = 0;
+      let facingMode = "environment";
+      let isFlushingQueue = false;
+      let currentSendingId = null;
+
+      function getTransferClientId() {
+        const key = "snap2pc_transfer_client_id";
+        let id = localStorage.getItem(key);
+        if (!id || id.length < 8) {
+          id = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Date.now()) + Math.random().toString(36).slice(2, 12));
+          localStorage.setItem(key, id);
+        }
+        return id;
+      }
+
+      const pendingAcks = new Map();
+      let connectGeneration = 0;
+      let phoneHeartbeatTimer = null;
+      let lastHeartbeatAck = 0;
+
+      function setPhoneStatus(state) {
+        phoneStatusState = state;
+        const badge = document.getElementById("phone-conn-badge");
+        if (!badge) return;
+        const dict = I18N[currentLang];
+        if (state === "connected") {
+          badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300";
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> ${dict.phoneStatusConnected}`;
+        } else if (state === "connecting") {
+          badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300";
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> ${dict.phoneStatusConnecting}`;
+        } else {
+          badge.className = "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-400";
+          badge.innerHTML = dict.phoneStatusDisconnected;
+        }
+      }
+
+      async function startCamera() {
+        if (mediaStream) {
+          mediaStream.getTracks().forEach((t) => t.stop());
+        }
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode },
+            audio: true
+          });
+          const videoEl = document.getElementById("phone-preview");
+          videoEl.srcObject = mediaStream;
+          document.getElementById("phone-camera-placeholder").classList.add("hidden");
+        } catch (err) {
+          console.warn("Camera access failed:", err);
+          showToast(tr("cameraBlocked"), "error");
+        }
+      }
+
+      function initPhoneMode(prefillRoomCode = "") {
+        showView("phone");
+        const savedName = localStorage.getItem("snap2pc_device_name");
+        if (savedName) {
+          document.getElementById("phone-device-name").value = savedName;
+        } else {
+          const rnd = Math.floor(100 + Math.random() * 900);
+          document.getElementById("phone-device-name").value = `Phone-${rnd}`;
+        }
+
+        const roomInput = document.getElementById("phone-room-input");
+        if (prefillRoomCode) {
+          roomInput.value = prefillRoomCode.toUpperCase();
+        } else if (!roomInput.value.trim()) {
+          roomInput.value = DEFAULT_PC_ROOM_CODE;
+        }
+
+        renderPhoneQueue();
+        startCamera();
+
+        const targetCode = roomInput.value.trim().toUpperCase();
+        if (targetCode) {
+          connectPhoneToPc(targetCode);
+        }
+      }
+
+      document.getElementById("btn-mode-phone").addEventListener("click", () => initPhoneMode());
+      document.getElementById("btn-start-camera").addEventListener("click", startCamera);
+
+      document.getElementById("btn-switch-camera").addEventListener("click", () => {
+        if (isRecording) {
+          showToast(tr("cannotSwitchWhileRec"), "error");
+          return;
+        }
+        facingMode = facingMode === "environment" ? "user" : "environment";
+        startCamera();
+      });
+
+      document.getElementById("phone-device-name").addEventListener("change", (e) => {
+        localStorage.setItem("snap2pc_device_name", e.target.value.trim());
+      });
+
+      function rejectPendingAcks(reason) {
+        for (const [sid, p] of pendingAcks.entries()) {
+          clearTimeout(p.timer);
+          pendingAcks.delete(sid);
+          p.reject(new Error(reason));
+        }
+      }
+
+      function startPhoneHeartbeat(conn, gen) {
+        clearInterval(phoneHeartbeatTimer);
+        lastHeartbeatAck = Date.now();
+        phoneHeartbeatTimer = setInterval(() => {
+          if (gen !== connectGeneration || phoneConn !== conn) {
+            clearInterval(phoneHeartbeatTimer);
+            return;
+          }
+          if (!conn.open || Date.now() - lastHeartbeatAck > 30000) {
+            clearInterval(phoneHeartbeatTimer);
+            try { conn.close(); } catch (e) {}
+            return;
+          }
+          try { conn.send({ type: "heartbeat" }); } catch (e) {}
+        }, 10000);
+      }
+
+      function connectPhoneToPc(roomCode) {
+        const code = roomCode.trim().toUpperCase();
+        if (!code) {
+          showToast(tr("enterCode"), "error");
+          return;
+        }
+
+        const generation = ++connectGeneration;
+        clearInterval(phoneHeartbeatTimer);
+        rejectPendingAcks("reconnecting");
+        if (phoneConn) {
+          try { phoneConn.close(); } catch (e) {}
+          phoneConn = null;
+        }
+        isPhoneConnected = false;
+
+        setPhoneStatus("connecting");
+        if (phonePeer) {
+          try { phonePeer.destroy(); } catch (e) {}
+        }
+
+        const peer = new Peer({
+          debug: 1,
+          config: { iceServers: getIceServers() }
+        });
+        phonePeer = peer;
+
+        peer.on("open", () => {
+          if (generation !== connectGeneration || phonePeer !== peer) return;
+          const connection = peer.connect("snap2pc-" + code, { reliable: true });
+          phoneConn = connection;
+
+          connection.on("open", () => {
+            if (generation !== connectGeneration || phoneConn !== connection) return;
+            isPhoneConnected = true;
+            startPhoneHeartbeat(connection, generation);
+            setPhoneStatus("connected");
+            const devName = document.getElementById("phone-device-name").value.trim() || "Phone";
+            try {
+              phoneConn.send({ type: "hello", clientId: getTransferClientId(), deviceName: devName, isRecording });
+            } catch (e) {}
+            showToast(tr("laptopConnected" , [code]), "success");
+            flushQueue();
+          });
+
+          phoneConn.on("data", (msg) => {
+            if (generation !== connectGeneration || !msg) return;
+            lastHeartbeatAck = Date.now();
+            if (msg.type === "heartbeatAck") return;
+            if (msg.type === "remoteCommand") {
+              handlePhoneRemoteCommand(connection, msg.action);
+              return;
+            }
+            const p = pendingAcks.get(msg.sessionId);
+            if (!p || p.conn !== connection) return;
+            if (msg.type === "reject") {
+              clearTimeout(p.timer);
+              pendingAcks.delete(msg.sessionId);
+              p.reject(new Error(msg.reason || "rejected"));
+            } else if (msg.type === p.expectType && (p.expectIndex === undefined || msg.index === p.expectIndex)) {
+              clearTimeout(p.timer);
+              pendingAcks.delete(msg.sessionId);
+              p.resolve(msg);
+            }
+          });
+
+          phoneConn.on("close", () => {
+            if (generation !== connectGeneration || phoneConn !== connection) return;
+            clearInterval(phoneHeartbeatTimer);
+            isPhoneConnected = false;
+            setPhoneStatus("disconnected");
+            rejectPendingAcks("connection-closed");
+            showToast(tr("laptopDisconnected"), "error");
+          });
+
+          phoneConn.on("error", () => {
+            if (generation !== connectGeneration || phoneConn !== connection) return;
+            clearInterval(phoneHeartbeatTimer);
+            isPhoneConnected = false;
+            setPhoneStatus("disconnected");
+            rejectPendingAcks("connection-error");
+          });
+        });
+
+        peer.on("error", (err) => {
+          if (generation !== connectGeneration || phonePeer !== peer) return;
+          console.error("Phone Peer error:", err);
+          clearInterval(phoneHeartbeatTimer);
+          isPhoneConnected = false;
+          setPhoneStatus("disconnected");
+          rejectPendingAcks("peer-error");
+          showToast(tr("laptopNotFound"), "error");
+        });
+      }
+
+      document.getElementById("btn-phone-connect").addEventListener("click", () => {
+        const code = document.getElementById("phone-room-input").value;
+        connectPhoneToPc(code);
+      });
+
+      function notifyPcRecordingState() {
+        if (isPhoneConnected && phoneConn && phoneConn.open) {
+          try {
+            phoneConn.send({ type: "phoneState", isRecording });
+          } catch (e) {}
+        }
+      }
+
+      async function startPhoneRecording() {
+        const btn = document.getElementById("btn-record");
+        const recBadge = document.getElementById("phone-rec-badge");
+        const recTimer = document.getElementById("phone-rec-timer");
+
+        if (isRecording) return true;
+        if (!mediaStream) {
+          showToast(tr("cameraNotReady"), "error");
+          return false;
+        }
+        recordedChunks = [];
+        const mimeType = typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")
+          ? "video/webm;codecs=vp8,opus"
+          : "";
+
+        try {
+          mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+        } catch (err) {
+          mediaRecorder = new MediaRecorder(mediaStream);
+        }
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            recordedChunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onstop = async () => {
+          const finalMime = mediaRecorder.mimeType || "video/webm";
+          const ext = finalMime.includes("mp4") ? ".mp4" : ".webm";
+          const blob = new Blob(recordedChunks, { type: finalMime });
+          recordedChunks = [];
+          if (blob.size > 0) {
+            await enqueueOrSendVideo(blob, `recording_${Date.now()}${ext}`);
+          }
+        };
+
+        mediaRecorder.start(1000);
+        isRecording = true;
+        recSeconds = 0;
+        recTimer.textContent = "00:00";
+        recBadge.classList.remove("hidden");
+        btn.className = "w-full min-w-0 py-3.5 px-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-amber-600/20 transition flex items-center justify-center gap-1.5 whitespace-nowrap";
+        btn.innerHTML = `<span class="w-2.5 h-2.5 rounded-sm bg-white shrink-0"></span><span data-i18n="stopRec">${tr("stopRec")}</span>`;
+
+        recTimerInterval = setInterval(() => {
+          recSeconds += 1;
+          const mins = String(Math.floor(recSeconds / 60)).padStart(2, "0");
+          const secs = String(recSeconds % 60).padStart(2, "0");
+          recTimer.textContent = `${mins}:${secs}`;
+        }, 1000);
+
+        notifyPcRecordingState();
+        return true;
+      }
+
+      function stopPhoneRecording() {
+        const btn = document.getElementById("btn-record");
+        const recBadge = document.getElementById("phone-rec-badge");
+
+        if (!isRecording) return false;
+        isRecording = false;
+        clearInterval(recTimerInterval);
+        recBadge.classList.add("hidden");
+        btn.className = "w-full min-w-0 py-3.5 px-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm shadow-lg shadow-red-600/20 transition flex items-center justify-center gap-1.5 whitespace-nowrap";
+        btn.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-white shrink-0"></span><span data-i18n="startRecBtn">${tr("startRecBtn")}</span>`;
+
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          try {
+            mediaRecorder.stop();
+          } catch (err) {
+            console.warn("MediaRecorder stop error:", err);
+          }
+        }
+
+        notifyPcRecordingState();
+        return true;
+      }
+
+      async function capturePhonePhoto() {
+        const videoEl = document.getElementById("phone-preview");
+        if (!mediaStream || !videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+          showToast(tr("cameraRetry"), "error");
+          return false;
+        }
+
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = videoEl.videoWidth;
+          canvas.height = videoEl.videoHeight;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            showToast(tr("canvasFail"), "error");
+            return false;
+          }
+          ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+
+          const blob = await new Promise((resolve) => {
+            canvas.toBlob((b) => resolve(b), "image/jpeg", 0.92);
+          });
+
+          if (!blob) {
+            showToast(tr("photoFail"), "error");
+            return false;
+          }
+
+          await enqueueOrSendVideo(blob, `photo_${Date.now()}.jpg`);
+          return true;
+        } catch (err) {
+          console.error("Photo capture error:", err);
+          showToast(tr("photoError"), "error");
+          return false;
+        }
+      }
+
+      async function handlePhoneRemoteCommand(conn, action) {
+        let ok = false;
+        if (action === "startRec") {
+          ok = await startPhoneRecording();
+          if (ok) showToast(tr("remoteStartedOnPhone"), "info");
+        } else if (action === "stopRec") {
+          ok = stopPhoneRecording();
+          if (ok) showToast(tr("remoteStoppedOnPhone"), "info");
+        } else if (action === "takePhoto") {
+          ok = await capturePhonePhoto();
+          if (ok) showToast(tr("remotePhotoOnPhone"), "info");
+        }
+        reply(conn, { type: "remoteAck", action, status: ok ? "ok" : "error" });
+      }
+
+      // 녹화 시작/종료
+      document.getElementById("btn-record").addEventListener("click", () => {
+        if (!isRecording) {
+          startPhoneRecording();
+        } else {
+          stopPhoneRecording();
+        }
+      });
+
+      // 사진 촬영 (현재 카메라 프리뷰 프레임을 JPEG로 캡처)
+      document.getElementById("btn-capture-photo").addEventListener("click", () => {
+        capturePhonePhoto();
+      });
+
+      // 갤러리 파일 선택
+      document.getElementById("input-gallery-video").addEventListener("change", async (e) => {
+        const files = Array.from(e.target.files || []);
+        for (const file of files) {
+          await enqueueOrSendVideo(file, file.name);
+        }
+        e.target.value = "";
+      });
+
+      async function enqueueOrSendVideo(blob, originalName) {
+        const deviceName = document.getElementById("phone-device-name").value.trim() || "Phone";
+        const createdAt = Date.now();
+        const isImage = (blob.type || "").startsWith("image/");
+        const ext = isImage
+          ? ((blob.type || "").includes("png") ? ".png" : (blob.type || "").includes("webp") ? ".webp" : ".jpg")
+          : ((blob.type || "").includes("mp4") ? ".mp4" : ".webm");
+        const localFilename = `${sanitizeFilename(deviceName)}_${formatTimestamp(createdAt)}${ext}`;
+
+        if (document.getElementById("phone-save-local").checked) {
+          triggerDownload(blob, localFilename);
+        }
+
+        const item = {
+          id: `${createdAt}_${Math.random().toString(36).slice(2, 7)}`,
+          clientId: getTransferClientId(),
+          deviceName,
+          filename: originalName || localFilename,
+          mimeType: blob.type || (isImage ? "image/jpeg" : "video/webm"),
+          size: blob.size,
+          createdAt,
+          blob
+        };
+
+        await addItemToQueue(item);
+        await renderPhoneQueue();
+
+        if (isPhoneConnected && phoneConn && phoneConn.open) {
+          flushQueue();
+        } else {
+          showToast(tr("offlineQueued"), "info");
+        }
+      }
+
+      async function renderPhoneQueue() {
+        const listEl = document.getElementById("phone-queue-list");
+        const items = await getAllQueueItems();
+        items.sort((a, b) => a.createdAt - b.createdAt);
+
+        if (items.length === 0) {
+          listEl.innerHTML = `<p class="text-slate-500 text-center py-4"><span data-i18n="queueEmpty">${tr("queueEmpty")}</span></p>`;
+          return;
+        }
+
+        listEl.innerHTML = "";
+        items.forEach((item) => {
+          const isSending = item.id === currentSendingId;
+          const row = document.createElement("div");
+          row.className = "flex items-center justify-between bg-slate-900/80 px-3 py-2.5 rounded-xl border border-slate-800 gap-2";
+          row.innerHTML = `
+            <div class="min-w-0 flex-1">
+              <p class="font-medium text-slate-200 truncate">${escapeHtml(item.filename)}</p>
+              <p class="text-[10px] text-slate-400">${formatPrettyTime(item.createdAt)} · ${formatBytes(item.size)}</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span id="q-status-${item.id}" class="text-[10px] px-2 py-0.5 rounded-full font-semibold ${isSending ? "bg-cyan-500/20 text-cyan-300" : "bg-amber-500/20 text-amber-300"}">
+                ${isSending ? `<span data-i18n="sending">${tr("sending")}</span>` : `<span data-i18n="queued">${tr("queued")}</span>`}
+              </span>
+              ${!isSending ? `<button type="button" data-id="${item.id}" class="btn-del-q text-slate-500 hover:text-red-400 px-1.5 py-0.5 text-xs" data-i18n="delete">${tr("delete")}</button>` : ""}
+            </div>
+          `;
+          const delBtn = row.querySelector(".btn-del-q");
+          if (delBtn) {
+            delBtn.addEventListener("click", async () => {
+              await removeQueueItem(item.id);
+              renderPhoneQueue();
+            });
+          }
+          listEl.appendChild(row);
+        });
+      }
+
+      document.getElementById("btn-flush-queue").addEventListener("click", () => {
+        if (!isPhoneConnected) {
+          showToast(tr("connectLaptopFirst"), "error");
+          return;
+        }
+        flushQueue();
+      });
+
+      function waitForAck(conn, sessionId, expectType, expectIndex, timeoutMs = 15000) {
+        return new Promise((resolve, reject) => {
+          if (!conn || !conn.open) return reject(new Error("connection-closed"));
+          const timer = setTimeout(() => {
+            pendingAcks.delete(sessionId);
+            reject(new Error("ack-timeout"));
+          }, timeoutMs);
+          pendingAcks.set(sessionId, { conn, expectType, expectIndex, timer, resolve, reject });
+        });
+      }
+
+      function waitForDrain(conn, threshold = 262144) {
+        return new Promise((resolve, reject) => {
+          const dc = conn && conn.dataChannel;
+          if (!dc || dc.bufferedAmount <= threshold) return resolve();
+          const check = () => {
+            if (!conn.open) {
+              clearInterval(iv);
+              reject(new Error("connection-closed"));
+            } else if (dc.bufferedAmount <= threshold) {
+              clearInterval(iv);
+              resolve();
+            }
+          };
+          const iv = setInterval(check, 25);
+        });
+      }
+
+      async function flushQueue() {
+        if (isFlushingQueue || !isPhoneConnected || !phoneConn || !phoneConn.open) return;
+        isFlushingQueue = true;
+
+        try {
+          const items = await getAllQueueItems();
+          items.sort((a, b) => a.createdAt - b.createdAt);
+
+          for (const item of items) {
+            if (!isPhoneConnected || !phoneConn || !phoneConn.open) break;
+            currentSendingId = item.id;
+            await renderPhoneQueue();
+
+            const conn = phoneConn;
+            const CHUNK_SIZE = 16 * 1024;
+            const totalChunks = Math.ceil(item.blob.size / CHUNK_SIZE);
+            const buffer = await item.blob.arrayBuffer();
+
+            try {
+              const startAckP = waitForAck(conn, item.id, "startAck");
+              conn.send({
+                type: "start",
+                sessionId: item.id,
+                clientId: getTransferClientId(),
+                deviceName: item.deviceName,
+                filename: item.filename,
+                mimeType: item.mimeType,
+                size: item.size,
+                totalChunks,
+                createdAt: item.createdAt
+              });
+              const startAck = await startAckP;
+              const startIndex = Number.isInteger(startAck.nextChunkIndex) ? startAck.nextChunkIndex : 0;
+
+              for (let i = startIndex; i < totalChunks; i++) {
+                if (!isPhoneConnected || phoneConn !== conn || !conn.open) throw new Error("connection-lost");
+                await waitForDrain(conn);
+                const start = i * CHUNK_SIZE;
+                const end = Math.min(start + CHUNK_SIZE, buffer.byteLength);
+                const slice = buffer.slice(start, end);
+
+                const ackP = waitForAck(conn, item.id, "ack", i);
+                conn.send({
+                  type: "chunk",
+                  sessionId: item.id,
+                  index: i,
+                  chunk: slice
+                });
+                await ackP;
+
+                const statusEl = document.getElementById(`q-status-${item.id}`);
+                if (statusEl) {
+                  statusEl.textContent = `${Math.round(((i + 1) / totalChunks) * 100)}%`;
+                }
+              }
+
+              const completeP = waitForAck(conn, item.id, "complete");
+              conn.send({ type: "end", sessionId: item.id });
+              await completeP;
+
+              await removeQueueItem(item.id);
+              showToast(tr("transferDone" , [item.filename]), "success");
+            } catch (sendErr) {
+              console.warn("Transfer interrupted, kept in queue:", sendErr.message);
+              break;
+            }
+          }
+        } finally {
+          currentSendingId = null;
+          isFlushingQueue = false;
+          await renderPhoneQueue();
+        }
+      }
+
+      // =========================================================
+      // 7. URL 파라미터 자동 연결 (?room=Z9PZT 스캔 시 휴대폰 모드 직행)
+      // =========================================================
+      const params = new URLSearchParams(window.location.search);
+      const turnParam = params.get("turn");
+      if (turnParam) {
+        const decodedTurn = decodeTurnPayload(turnParam);
+        if (decodedTurn) {
+          saveTurnConfig(decodedTurn);
+          showToast(tr("turnLoadedFromQr"), "info");
+        }
+      }
+
+      const roomParam = params.get("room");
+      if (roomParam) {
+        initPhoneMode(roomParam);
+      }
+
+      // =========================================================
+      // 8. 다국어(한글/영어) 토글
+      // =========================================================
+      let phoneStatusState = "disconnected";
+      const I18N = {
+        ko: {
+          turnQrNotice: "이 QR에는 TURN 접속 정보가 포함됩니다. 신뢰할 수 있는 대상에게만 공유하고 단기 발급 인증을 사용하세요. 외부 접속은 공개 HTTPS URL을 사용하세요.",
+          turnCleared: "외부망(TURN) 설정이 초기화되었습니다.",
+          turnNeedUrl: "TURN 서버 주소를 입력하거나 스위치를 꺼주세요.",
+          turnSavedOn: "외부망(TURN) 설정이 적용되었습니다.",
+          turnSavedOff: "외부망(TURN)이 비활성화되었습니다.",
+          qrUrlReset: "QR 접속용 주소를 현재 페이지 주소로 초기화했습니다.",
+          qrNeedTurnFirst: "먼저 상단 외부망(TURN) 설정을 켜고 서버 주소를 저장해 주세요.",
+          ipDetectFail: "로컬 IP 자동 감지에 실패했습니다. PC의 사설 IP(예: 192.168.0.x)를 직접 입력해 주세요.",
+          ipDetected: "로컬 IP({0})를 감지하여 QR 주소를 설정했습니다.",
+          connecting: "연결 중...",
+          waitingReceive: "수신 대기 중",
+          codeInUse: "코드 사용 중",
+          codeInUseDetail: "코드({0})가 다른 창에서 이미 사용 중입니다. '코드 변경'을 눌러 다른 코드를 사용해 주세요.",
+          connError: "연결 오류",
+          connFailed: "P2P 서버 연결에 실패했습니다.",
+          codeMinLen: "연결 코드는 3자리 이상 입력해 주세요.",
+          codeChanged: "연결 코드가 {0}(으)로 변경되었습니다.",
+          codeRestored: "기본 연결 코드 {0}(으)로 복원되었습니다.",
+          deviceCount: "{0}대",
+          zeroDevices: "0대",
+          noDevices: "아직 연결된 휴대폰이 없습니다.",
+          unnamed: "이름 없음",
+          connected: "연결됨",
+          deviceConnected: "{0} 기기가 연결되었습니다.",
+          photoReceived: "사진 수신 완료",
+          videoReceived: "영상 수신 완료",
+          receiving: "수신 중...",
+          allFilter: "전체",
+          emptyReceived: "휴대폰에서 영상이나 사진을 촬영해 전송하면 이곳에 표시됩니다.",
+          noVideosToShow: "표시할 영상이 없습니다.",
+          save: "저장",
+          cameraBlocked: "카메라 권한이 거부되었거나 사용할 수 없습니다. 갤러리 선택은 계속 이용 가능합니다.",
+          cannotSwitchWhileRec: "녹화 중에는 카메라를 전환할 수 없습니다.",
+          enterCode: "연결 코드를 입력하세요.",
+          laptopConnected: "노트북({0})과 연결되었습니다!",
+          laptopDisconnected: "노트북과 연결이 끊어졌습니다. 오프라인 모드로 전환됩니다.",
+          laptopNotFound: "노트북을 찾을 수 없습니다. 연결 코드를 확인해 주세요.",
+          cameraNotReady: "카메라가 준비되지 않았습니다. '갤러리 선택'을 이용해 주세요.",
+          stopRec: "촬영 종료 및 전송",
+          cameraRetry: "카메라 화면이 준비되지 않았습니다. 카메라를 켠 뒤 다시 시도해 주세요.",
+          canvasFail: "사진 캡처 캔버스를 생성할 수 없습니다.",
+          photoFail: "사진 파일 생성에 실패했습니다.",
+          photoError: "사진 촬영 중 오류가 발생했습니다.",
+          offlineQueued: "미연결 상태: 대기열에 임시 저장되었습니다.",
+          queueEmpty: "대기 중인 영상이 없습니다.",
+          sending: "전송 중",
+          queued: "대기 중",
+          delete: "삭제",
+          connectLaptopFirst: "먼저 노트북과 연결해 주세요.",
+          transferDone: "전송 완료: {0}",
+          turnLoadedFromQr: "QR에서 외부망(TURN) 설정을 불러왔습니다.",
+          cameraPermissionMsg: "카메라를 켜서 영상을 촬영하거나 아래 버튼으로 갤러리 영상을 선택하세요.",
+          turnOnCameraBtn: "카메라 켜기",
+          pwaModalTitle: "홈 화면에 앱으로 설치하기",
+          pwaModalDesc: "이 페이지는 PWA(Progressive Web App)를 지원합니다. 홈 화면에 추가하면 일반 앱처럼 전체 화면으로 빠르게 실행할 수 있습니다.",
+          pwaAndroid: "• 안드로이드 (Chrome): 우측 상단 메뉴(⋮) → 홈 화면에 추가 또는 앱 설치",
+          pwaIos: "• 아이폰 (Safari): 하단 공유 버튼(□↑) → 홈 화면에 추가",
+          pwaPc: "• 노트북 (Chrome/Edge): 주소창 우측 설치 아이콘 클릭",
+          confirmBtn: "확인",
+          turnModalTitle: "외부망(TURN) 설정",
+          turnModalDesc: "모임 등 같은 네트워크(Wi-Fi)에서는 끌 수 있고, 외부(LTE/5G)에서 접속할 때만 켜서 사용하세요. 입력한 정보는 내 기기 브라우저에만 저장됩니다.",
+          turnUrlLabel: "TURN 서버 주소 (URL, 여러 개는 쉼표로 구분)",
+          turnUrlPlaceholder: "예: turns:turn.cloudflare.com:443?transport=tcp, turn:turn.cloudflare.com:3478?transport=udp",
+          turnUserLabel: "사용자 이름 (Username)",
+          turnUserPlaceholder: "발급받은 Username",
+          turnCredLabel: "비밀번호 (Credential)",
+          turnCredPlaceholder: "발급받은 Credential",
+          resetBtn: "초기화",
+          closeBtn: "닫기",
+          saveApplyBtn: "저장 및 적용",
+          pcPreparing: "준비 중...",
+          appSubtitle: "P2P 다중 영상 전송기",
+          turnBtn: "외부망(TURN)",
+          pwaBtn: "앱으로 설치 안내",
+          heroBadge: "별도 서버 저장 없음 · WebRTC 직접 전송",
+          heroTitle: "어떤 기기에서 사용하시나요?",
+          heroDesc: "여러 대의 휴대폰에서 촬영한 영상을 한 대의 노트북으로 모으고, 오프라인 시에는 휴대폰에 안전하게 임시 저장합니다.",
+          pcCardTitle: "노트북 / PC (받기)",
+          pcCardDesc: "연결 코드와 QR을 생성하고 여러 휴대폰에서 보내는 영상을 기기별로 구분해 저장하며 원격 촬영을 제어합니다.",
+          pcCardCta: "수신 대기실 열기",
+          phoneCardTitle: "휴대폰 (촬영 및 전송)",
+          phoneCardDesc: "노트북에 연결해 영상을 촬영·전송합니다. 연결이 끊겨도 대기열에 자동 저장됩니다.",
+          phoneCardCta: "카메라 및 전송 시작",
+          connStatus: "연결 상태",
+          pcCodePrompt: "휴대폰에서 아래 코드를 입력하세요",
+          editCodeBtn: "코드 변경",
+          resetCodeBtn: "Z9PZT 복원",
+          qrUrlLabel: "QR 접속용 주소 (호스트/URL)",
+          detectIpBtn: "IP 자동 감지",
+          resetUrlBtn: "현재 주소로 초기화",
+          autoSaveLabel: "수신 완료 시 자동 저장",
+          connectedDevices: "연결된 기기",
+          receivedMediaTitle: "수신된 미디어 목록",
+          receivedMediaDesc: "기기별로 필터링하거나 일괄 다운로드할 수 있습니다.",
+          downloadAllBtn: "전체 일괄 저장",
+          laptopConnLabel: "노트북 연결",
+          deviceNameLabel: "내 기기 이름 (구분용)",
+          roomCodeLabel: "노트북 연결 코드",
+          connectBtn: "연결",
+          startRecBtn: "촬영 시작",
+          takePhotoBtn: "사진 찍기",
+          galleryBtn: "갤러리 선택",
+          saveLocalLabel: "내 기기에도 저장",
+          saveLocalDesc: "촬영/선택한 영상을 휴대폰 다운로드 폴더에도 보관합니다.",
+          queueTitle: "전송 대기열 (오프라인 임시 저장)",
+          queueDesc: "미연결 시 이곳에 저장되며, 연결되면 자동 전송됩니다.",
+          sendNowBtn: "지금 전송",
+          phoneStatusConnected: "노트북과 연결됨",
+          phoneStatusConnecting: "연결 중...",
+          phoneStatusDisconnected: "미연결 (오프라인 저장 모드)",
+          remoteControlTitle: "휴대폰 원격 촬영 제어",
+          remoteAllDevices: "연결된 전체 기기 ({0}대)",
+          remoteRecordingBadge: "녹화 중",
+          remoteCmdStartSent: "휴대폰에 촬영 시작 명령을 보냈습니다.",
+          remoteCmdStopSent: "휴대폰에 촬영 종료 및 전송 명령을 보냈습니다.",
+          remoteCmdPhotoSent: "휴대폰에 사진 찍기 명령을 보냈습니다.",
+          remoteCmdDeviceError: "{0} 기기의 카메라가 준비되지 않았거나 명령을 실행할 수 없습니다.",
+          remoteStartedOnPhone: "PC 원격 제어로 촬영을 시작했습니다.",
+          remoteStoppedOnPhone: "PC 원격 제어로 촬영을 종료하고 전송합니다.",
+          remotePhotoOnPhone: "PC 원격 제어로 사진을 촬영했습니다."
+        },
+        en: {
+          turnQrNotice: "This QR contains TURN credentials. Share only with trusted people and use short-lived credentials. Use a public HTTPS URL for external access.",
+          turnCleared: "External (TURN) settings have been reset.",
+          turnNeedUrl: "Please enter a TURN server URL or turn off the switch.",
+          turnSavedOn: "External (TURN) settings applied.",
+          turnSavedOff: "External (TURN) disabled.",
+          qrUrlReset: "QR access URL reset to the current page address.",
+          qrNeedTurnFirst: "Please enable External (TURN) at the top and save a server URL first.",
+          ipDetectFail: "Failed to auto-detect local IP. Please enter your PC's local IP (e.g. 192.168.0.x) manually.",
+          ipDetected: "Detected local IP ({0}) and updated the QR URL.",
+          connecting: "Connecting...",
+          waitingReceive: "Waiting to receive",
+          codeInUse: "Code in use",
+          codeInUseDetail: "Code ({0}) is already in use in another window. Click 'Change' to use another code.",
+          connError: "Connection error",
+          connFailed: "Failed to connect to the P2P server.",
+          codeMinLen: "Connection code must be at least 3 characters.",
+          codeChanged: "Connection code changed to {0}.",
+          codeRestored: "Restored default connection code {0}.",
+          deviceCount: "{0}",
+          zeroDevices: "0",
+          noDevices: "No smartphones connected yet.",
+          unnamed: "Unnamed",
+          connected: "Connected",
+          deviceConnected: "Device {0} connected.",
+          photoReceived: "Photo received",
+          videoReceived: "Video received",
+          receiving: "Receiving...",
+          allFilter: "All",
+          emptyReceived: "Videos and photos sent from smartphones will appear here.",
+          noVideosToShow: "No videos to display.",
+          save: "Save",
+          cameraBlocked: "Camera permission was denied or is unavailable. Gallery selection is still available.",
+          cannotSwitchWhileRec: "Cannot switch cameras while recording.",
+          enterCode: "Please enter a connection code.",
+          laptopConnected: "Connected to Laptop ({0})!",
+          laptopDisconnected: "Disconnected from laptop. Switched to offline mode.",
+          laptopNotFound: "Laptop not found. Please check the connection code.",
+          cameraNotReady: "Camera is not ready. Please use 'Gallery' instead.",
+          stopRec: "Stop & Send",
+          cameraRetry: "Camera preview is not ready. Please turn on the camera and try again.",
+          canvasFail: "Could not create photo capture canvas.",
+          photoFail: "Failed to create photo file.",
+          photoError: "An error occurred while taking the photo.",
+          offlineQueued: "Offline: Temporarily saved to the queue.",
+          queueEmpty: "No videos in queue.",
+          sending: "Sending",
+          queued: "Queued",
+          delete: "Delete",
+          connectLaptopFirst: "Please connect to the laptop first.",
+          transferDone: "Transfer complete: {0}",
+          turnLoadedFromQr: "Loaded External (TURN) settings from QR.",
+          cameraPermissionMsg: "Turn on the camera to record video or select from your gallery below.",
+          turnOnCameraBtn: "Turn On Camera",
+          pwaModalTitle: "Install as an App",
+          pwaModalDesc: "This page supports PWA (Progressive Web App). Add it to your home screen to launch quickly in full-screen mode.",
+          pwaAndroid: "• <strong>Android (Chrome):</strong> Top-right menu (⋮) → <em>Add to Home screen</em> or <em>Install app</em>",
+          pwaIos: "• <strong>iPhone (Safari):</strong> Bottom share button (□↑) → <em>Add to Home Screen</em>",
+          pwaPc: "• <strong>Laptop (Chrome/Edge):</strong> Click the install icon on the right side of the address bar",
+          confirmBtn: "OK",
+          turnModalTitle: "External (TURN) Settings",
+          turnModalDesc: "You can turn this off on the same Wi-Fi network, and enable it only when connecting from outside (LTE/5G). Credentials are saved only in your local browser.",
+          turnUrlLabel: "TURN Server URL (separate multiple with commas)",
+          turnUrlPlaceholder: "e.g. turns:turn.cloudflare.com:443?transport=tcp, turn:turn.cloudflare.com:3478?transport=udp",
+          turnUserLabel: "Username",
+          turnUserPlaceholder: "Enter issued Username",
+          turnCredLabel: "Credential",
+          turnCredPlaceholder: "Enter issued Credential",
+          resetBtn: "Reset",
+          closeBtn: "Close",
+          saveApplyBtn: "Save & Apply",
+          pcPreparing: "Preparing...",
+          appSubtitle: "P2P Multi-Video Sender",
+          turnBtn: "External (TURN)",
+          pwaBtn: "Install App",
+          heroBadge: "No Server Storage · Direct WebRTC Transfer",
+          heroTitle: "Which device are you using?",
+          heroDesc: "Collect videos and photos from multiple phones onto one laptop, with safe offline queueing when disconnected.",
+          pcCardTitle: "Laptop / PC (Receive)",
+          pcCardDesc: "Generate a connection code and QR to receive, organize, and remotely control media capture from multiple smartphones.",
+          pcCardCta: "Open Receive Room",
+          phoneCardTitle: "Smartphone (Capture & Send)",
+          phoneCardDesc: "Connect to your laptop to record and send media. Files are queued safely if offline.",
+          phoneCardCta: "Start Camera & Send",
+          connStatus: "Connection Status",
+          pcCodePrompt: "Enter this code on your smartphone",
+          editCodeBtn: "Change",
+          resetCodeBtn: "Reset Z9PZT",
+          qrUrlLabel: "QR Access URL (Host/URL)",
+          detectIpBtn: "Auto-detect IP",
+          resetUrlBtn: "Reset URL",
+          autoSaveLabel: "Auto-save on completion",
+          connectedDevices: "Connected Devices",
+          receivedMediaTitle: "Received Media",
+          receivedMediaDesc: "Filter by device or download all files at once.",
+          downloadAllBtn: "Save All",
+          laptopConnLabel: "Laptop Connection",
+          deviceNameLabel: "My Device Name",
+          roomCodeLabel: "Laptop Code",
+          connectBtn: "Connect",
+          startRecBtn: "Record",
+          takePhotoBtn: "Take Photo",
+          galleryBtn: "Gallery",
+          saveLocalLabel: "Save to my device",
+          saveLocalDesc: "Also save a copy to your phone's Downloads folder.",
+          queueTitle: "Transfer Queue (Offline Cache)",
+          queueDesc: "Items are stored here when offline and sent automatically once connected.",
+          sendNowBtn: "Send Now",
+          phoneStatusConnected: "Connected to Laptop",
+          phoneStatusConnecting: "Connecting...",
+          phoneStatusDisconnected: "Disconnected (Offline Cache)",
+          remoteControlTitle: "Remote Phone Camera Control",
+          remoteAllDevices: "All Connected Devices ({0})",
+          remoteRecordingBadge: "REC",
+          remoteCmdStartSent: "Sent start recording command to phone.",
+          remoteCmdStopSent: "Sent stop & send command to phone.",
+          remoteCmdPhotoSent: "Sent take photo command to phone.",
+          remoteCmdDeviceError: "{0} camera is not ready or could not execute the command.",
+          remoteStartedOnPhone: "Recording started remotely by PC.",
+          remoteStoppedOnPhone: "Recording stopped and sending via PC remote.",
+          remotePhotoOnPhone: "Photo captured remotely by PC."
+        }
+      };
+
+      let currentLang = "ko";
+      try {
+        currentLang = localStorage.getItem("snap2pc_lang") || "ko";
+      } catch (e) {}
+
+      function escapeHtml(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+      }
+
+      function tr(key, args = []) {
+        let s = (I18N[currentLang] && I18N[currentLang][key]) || I18N.ko[key] || key;
+        args.forEach((v, i) => { s = s.replace(`{${i}}`, v); });
+        return s;
+      }
+
+      function localize(el, key, args = [], html = false) {
+        if (!el) return;
+        el.dataset.i18n = key;
+        if (args.length) el.dataset.i18nArgs = JSON.stringify(args);
+        else delete el.dataset.i18nArgs;
+        if (html) { el.dataset.i18nHtml = "1"; el.innerHTML = tr(key, args); }
+        else { delete el.dataset.i18nHtml; el.textContent = tr(key, args); }
+      }
+
+      function applyLanguage(lang) {
+        currentLang = lang === "en" ? "en" : "ko";
+        document.documentElement.lang = currentLang;
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          let args = [];
+          try { if (el.dataset.i18nArgs) args = JSON.parse(el.dataset.i18nArgs); } catch (e) {}
+          const text = tr(key, args);
+          if (el.dataset.i18nHtml) el.innerHTML = text;
+          else el.textContent = text;
+        });
+        document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+          const key = el.getAttribute("data-i18n-placeholder");
+          const text = tr(key);
+          if (text) el.setAttribute("placeholder", text);
+        });
+        const toggleBtn = document.getElementById("btn-lang-toggle");
+        if (toggleBtn) {
+          toggleBtn.textContent = currentLang === "ko" ? "EN" : "KO";
+        }
+        if (typeof setPhoneStatus === "function") {
+          setPhoneStatus(phoneStatusState);
+        }
+        renderFilterTabs();
+        renderRemoteControlPanel();
+        updateQrTurnStatusUI();
+        try {
+          localStorage.setItem("snap2pc_lang", currentLang);
+        } catch (e) {}
+      }
+
+      document.getElementById("btn-lang-toggle").addEventListener("click", () => {
+        applyLanguage(currentLang === "ko" ? "en" : "ko");
+      });
+
+      applyLanguage(currentLang);
+    })();
+  </script>
+</body>
+</html>
